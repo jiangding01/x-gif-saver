@@ -10,7 +10,7 @@ X turns uploaded GIFs into MP4 videos, so there is no "Save as GIF" on the web. 
 
 ![Demo: click the Save GIF button and the GIF lands in the X-GIF folder of your downloads](docs/media/demo.gif)
 
-> Status: **v0.2.1**, not on the Chrome Web Store yet; load it by following [Install](#install). The UI is available in English and Simplified Chinese and follows your browser language. GIFs are saved to `X-GIF/<tweetId>_<author>.gif` in your downloads folder by default. The options page lets you manage conversion presets (size, frame rate, colors, dithering, size limit) and change the folder and file name. Right-click the button to use a different preset once; the browser's context menu works as a fallback. See the [roadmap](docs/ROADMAP.md) (Chinese) for what's next.
+> Status: **v0.2.1**, available on the [Chrome Web Store](https://chromewebstore.google.com/detail/bpjdkoddggihnknnfobajbdfanknbcna). The UI is available in English and Simplified Chinese and follows your browser language. GIFs are saved to `X-GIF/<tweetId>_<author>.gif` in your downloads folder by default. The options page lets you manage conversion presets (size, frame rate, colors, dithering, size limit) and change the folder and file name. Right-click the button to use a different preset once; the browser's context menu works as a fallback. See the [roadmap](docs/ROADMAP.md) (Chinese) for what's next.
 
 ## Features
 
@@ -39,7 +39,15 @@ Direct messages (XChat) have no tweet action bar, so the button doesn't appear t
 
 ## Install
 
-### From a release (recommended)
+### From the Chrome Web Store (recommended)
+
+Open [X GIF Saver on the Chrome Web Store](https://chromewebstore.google.com/detail/bpjdkoddggihnknnfobajbdfanknbcna) and click **Add to Chrome**. Chrome keeps it up to date automatically.
+
+Refresh any open X tabs and the button appears in the tweet action bar. Pin X GIF Saver from the puzzle-piece menu and click its icon to open the options page: tune size, frame rate and colors under presets, and change the folder and file name under save location, with a live example path below.
+
+### From a release
+
+Use this if you can't reach the Chrome Web Store or want a specific version. Don't keep it installed alongside the store version, or every tweet gets two buttons. Settings don't carry over between the two, so set them again after switching.
 
 Download the latest `x-gif-saver-vX.Y.Z.zip` from [Releases](https://github.com/jiangding01/x-gif-saver/releases/latest) and unzip it somewhere permanent (don't move or delete the folder afterwards). Then:
 
@@ -51,7 +59,7 @@ Download the latest `x-gif-saver-vX.Y.Z.zip` from [Releases](https://github.com/
 
 ![Loading the unzipped folder in chrome://extensions; numbers match the steps above (Chinese UI)](docs/media/install-zh.png)
 
-Refresh any open X tabs and the button appears in the tweet action bar. Pin X GIF Saver from the puzzle-piece menu and click its icon to open the options page: tune size, frame rate and colors under presets, and change the folder and file name under save location, with a live example path below.
+Then refresh any open X tabs, as with the store version.
 
 **Updating**: download and unzip the new zip, replace the contents of the existing folder with the new files (keep the folder in the same place so your settings are kept), click the reload button on the extension's card in `chrome://extensions`, then refresh open X tabs.
 

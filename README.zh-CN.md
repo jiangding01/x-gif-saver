@@ -10,7 +10,7 @@ X 会把上传的 GIF 转成 MP4 播放，网页上没法直接另存为 GIF。�
 
 ![演示：点「存 GIF」按钮，GIF 保存到下载目录的 X-GIF 文件夹](docs/media/demo.gif)
 
-> 当前状态：**v0.2.1**（未上架 Chrome 应用商店，按下方 [安装](#安装) 步骤加载）。界面支持英文和简体中文，跟随浏览器语言。GIF 默认存到下载目录的 `X-GIF/推文ID_作者.gif`；在设置页可以管理转换预设（尺寸、帧率、颜色数、抖动、体积上限），也可以改文件夹和文件名；右键按钮可临时换预设，浏览器右键菜单可兜底保存。后续计划见 [路线图](docs/ROADMAP.md)。
+> 当前状态：**v0.2.1**，已上架 [Chrome 应用商店](https://chromewebstore.google.com/detail/bpjdkoddggihnknnfobajbdfanknbcna)。界面支持英文和简体中文，跟随浏览器语言。GIF 默认存到下载目录的 `X-GIF/推文ID_作者.gif`；在设置页可以管理转换预设（尺寸、帧率、颜色数、抖动、体积上限），也可以改文件夹和文件名；右键按钮可临时换预设，浏览器右键菜单可兜底保存。后续计划见 [路线图](docs/ROADMAP.md)。
 
 ## 功能
 
@@ -39,7 +39,15 @@ X 会把上传的 GIF 转成 MP4 播放，网页上没法直接另存为 GIF。�
 
 ## 安装
 
-### 从 Release 安装（推荐）
+### 从 Chrome 应用商店安装（推荐）
+
+打开 [Chrome 应用商店的 X GIF Saver 页面](https://chromewebstore.google.com/detail/bpjdkoddggihnknnfobajbdfanknbcna)，点「添加至 Chrome」。之后 Chrome 会自动更新。
+
+装好后刷新已打开的 X 页面，推文操作栏就会出现按钮。在拼图菜单里把 X GIF Saver 固定到工具栏，点图标打开设置页：在「转换预设」里调尺寸、帧率和颜色；在「保存位置」里改文件夹和文件名，下方会实时显示示例路径。
+
+### 从 Release 安装
+
+打不开 Chrome 应用商店，或者想装指定版本时用这种方式。不要和商店版同时装着，否则每条推文会出现两个按钮；两者的设置不互通，换装后要重新设置。
 
 先到 [Releases](https://github.com/jiangding01/x-gif-saver/releases/latest) 下载最新的 `x-gif-saver-vX.Y.Z.zip`，解压到一个固定的位置（之后不要移动或删除这个文件夹），然后：
 
@@ -51,7 +59,7 @@ X 会把上传的 GIF 转成 MP4 播放，网页上没法直接另存为 GIF。�
 
 ![在 chrome://extensions 中加载解压后的文件夹，编号与上方步骤一致](docs/media/install-zh.png)
 
-装好后刷新已打开的 X 页面，推文操作栏就会出现按钮。在拼图菜单里把 X GIF Saver 固定到工具栏，点图标打开设置页：在「转换预设」里调尺寸、帧率和颜色；在「保存位置」里改文件夹和文件名，下方会实时显示示例路径。
+装好后同样刷新已打开的 X 页面。
 
 **升级**：下载新版 zip 并解压，用新文件替换原文件夹里的内容（文件夹位置不变，设置才会保留），然后在 `chrome://extensions` 的扩展卡片上点刷新按钮，再刷新已打开的 X 页面。
 
