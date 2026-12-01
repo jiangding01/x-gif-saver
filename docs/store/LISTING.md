@@ -1,5 +1,7 @@
 # Chrome 应用商店上架资料
 
+商店地址：<https://chromewebstore.google.com/detail/bpjdkoddggihnknnfobajbdfanknbcna>（v0.2.1 首次上架）
+
 开发者后台各栏要填的内容，按后台页面顺序排列。代码块里的文字可以直接复制；商店的详细介绍不渲染 Markdown，所以用纯文本。
 
 改了权限、功能或数据处理方式时，同步改这里和根目录的 [PRIVACY.md](../../PRIVACY.md)，再到后台更新。
