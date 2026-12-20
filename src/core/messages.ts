@@ -10,6 +10,12 @@
 import type { JobError } from './errors';
 import type { FinalParams, GifSource, Job, JobStage } from './types';
 
+/**
+ * 一组 GIF 在推文里的序号，用于文件名的 _N 后缀：indexes[i] 是 sources[i] 的序号（从 1 开始），
+ * total 是推文自己的 GIF 总数。失败重试只带失败项、右键只存其中一个时，序号仍与整条推文一致
+ */
+export type Numbering = { total: number; indexes: number[] };
+
 export type ToBackground =
   | {
       target: 'background';
@@ -17,6 +23,8 @@ export type ToBackground =
       requestId: string;
       sources: GifSource[];
       presetId?: string;
+      /** 缺省或不合法时按 sources 的顺序编号（见 core/filename.ts 的 ordinalOf） */
+      numbering?: Numbering;
     }
   | { target: 'background'; type: 'job:cancel'; requestId: string }
   /** 按钮右键菜单的「管理预设…」：content script 不能直接打开设置页 */

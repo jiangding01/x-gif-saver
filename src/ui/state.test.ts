@@ -7,8 +7,10 @@ import {
   createTask,
   failedSources,
   formatBytes,
+  isAwaitingSave,
   isRunning,
   isSettled,
+  numberingFor,
   type Task,
   viewOf,
 } from './state';
@@ -235,6 +237,95 @@ describe('isRunning：看门狗只盯已开始转换的任务', () => {
   it('多 GIF：一个已完成、另一个仍排队也算（按钮显示进度环，丢消息同样会卡住）', () => {
     const task = createTask(R, [source('A'), source('B')]);
     expect(isRunning(apply(task, done('A')))).toBe(true);
+  });
+});
+
+describe('保存中（Q1-3）：转换完、等下载落盘', () => {
+  const saving = (mediaId: string): ToContent => ({
+    target: 'content',
+    type: 'job:progress',
+    requestId: R,
+    mediaId,
+    stage: 'saving',
+    ratio: 1,
+  });
+
+  it('单个 GIF：显示「保存中」，不带百分比，aria 同样用它；落盘后才完成', () => {
+    const task = apply(createTask(R, [source('A')]), progress('A', 0.9), saving('A'));
+    expect(viewOf(task)).toMatchObject({
+      kind: 'progress',
+      ratio: 1,
+      status: 'Saving',
+      label: 'Saving · click to cancel',
+      aria: 'Saving · click to cancel',
+    });
+    expect(isSettled(task)).toBe(false);
+    expect(viewOf(apply(task, done('A'))).kind).toBe('done');
+  });
+
+  it('另存为对话框里点取消 → 失败，原因是已取消', () => {
+    const task = apply(
+      createTask(R, [source('A')]),
+      saving('A'),
+      error({ code: 'cancelled' }, 'A'),
+    );
+    expect(viewOf(task)).toMatchObject({ kind: 'error', status: 'Failed: Cancelled' });
+  });
+
+  it('多 GIF：未结束的都在保存才显示「保存中」；还有排队或转换中的仍显示转换百分比', () => {
+    const task = createTask(R, [source('A'), source('B')]);
+    // B 还在排队：不显示「保存中」，免得 B 开始转换后又跳回「转换中」
+    expect(viewOf(apply(task, saving('A'))).status).toBe('Converting 50%');
+    expect(viewOf(apply(task, saving('A'), progress('B', 0.5))).status).toBe('Converting 75%');
+    expect(viewOf(apply(task, saving('A'), saving('B')))).toMatchObject({
+      status: 'Saving',
+      label: 'Saving · click to cancel',
+      aria: 'Saving · click to cancel',
+    });
+    expect(viewOf(apply(task, done('A'), saving('B'))).status).toBe('Saving');
+    // 一个失败、另一个在保存：仍是保存中（失败的等全部结束后再显示）
+    expect(viewOf(apply(task, error({ code: 'timeout' }, 'A'), saving('B'))).status).toBe('Saving');
+  });
+
+  it('isAwaitingSave：未结束的 GIF 全在保存中才算；isRunning 仍算运行中', () => {
+    const task = createTask(R, [source('A'), source('B')]);
+    expect(isAwaitingSave(task)).toBe(false);
+    expect(isAwaitingSave(apply(task, saving('A')))).toBe(false);
+    expect(isAwaitingSave(apply(task, saving('A'), progress('B', 0.5)))).toBe(false);
+    const awaiting = apply(task, done('A'), saving('B'));
+    expect(isAwaitingSave(awaiting)).toBe(true);
+    expect(isRunning(awaiting)).toBe(true);
+    expect(isAwaitingSave(apply(awaiting, done('B')))).toBe(false);
+  });
+});
+
+describe('文件名序号（Q1-2）', () => {
+  it('不传 numbering：按 sources 顺序 1..n', () => {
+    const task = createTask(R, [source('A'), source('B'), source('C')]);
+    expect(task.numbering).toEqual({ total: 3, indexOf: { A: 1, B: 2, C: 3 } });
+    expect(numberingFor(task, task.sources)).toEqual({ total: 3, indexes: [1, 2, 3] });
+  });
+
+  it('失败重试只带失败项：序号沿用原来的，连续重试也不变', () => {
+    const task = createTask(R, [source('A'), source('B'), source('C')]);
+    const settled = apply(task, done('A'), error({ code: 'timeout' }, 'B'), done('C'));
+    const failed = failedSources(settled);
+    const numbering = numberingFor(settled, failed);
+    expect(numbering).toEqual({ total: 3, indexes: [2] });
+    const retry = createTask('req-2', failed, undefined, numbering);
+    expect(numberingFor(retry, retry.sources)).toEqual({ total: 3, indexes: [2] });
+  });
+
+  it('右键只存其中一个：用传入的序号；不合法时退回按顺序', () => {
+    const one = createTask(R, [source('B')], undefined, { total: 3, indexes: [2] });
+    expect(numberingFor(one, one.sources)).toEqual({ total: 3, indexes: [2] });
+    const bad = createTask(R, [source('B')], undefined, { total: 3, indexes: [7] });
+    expect(numberingFor(bad, bad.sources)).toEqual({ total: 1, indexes: [1] });
+  });
+
+  it('不属于本任务的 GIF 给 0（background 判为不合法，退回按顺序）', () => {
+    const task = createTask(R, [source('A')]);
+    expect(numberingFor(task, [source('Z')])).toEqual({ total: 1, indexes: [0] });
   });
 });
 

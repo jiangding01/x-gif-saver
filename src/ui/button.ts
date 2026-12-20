@@ -149,18 +149,33 @@ export type ContextMenuHandler = (
   viaKeyboard: boolean,
 ) => boolean;
 
-/** 在操作栏末尾挂一个按钮。点击事件不冒泡，避免触发 X 在推文卡片上的「进入详情页」 */
-export const mountSaveButton = async (
+/**
+ * 按钮对推文 DOM 与回调的引用，按钮移除时清空。
+ * WXT 的 createShadowRootUi 把内部的 remove 登记到 ctx.onInvalidated 且移除后不注销（WXT 0.21.5），
+ * 那个 remove 闭包经 options 能到达 anchor 和 onMount 里的回调；若直接引用操作栏和推文，
+ * 被 X 虚拟滚动摘掉的推文就一直回收不了。所以 options 只经这个对象间接引用它们
+ */
+export type ButtonHeld = {
+  actionBar: Element | null;
+  onClick: (() => void) | null;
+  onContextMenu: ContextMenuHandler | null;
+};
+
+/**
+ * 创建并挂载按钮 UI。这个作用域里只有 held 与算好的外观，没有操作栏和回调本身：
+ * WXT 长期持有的闭包（anchor、onMount 及按钮上的监听）共享这个作用域，不能经它到达推文 DOM
+ */
+export const createButtonUi = async (
   ctx: ContentScriptContext,
-  actionBar: Element,
-  onClick: () => void,
-  onContextMenu: ContextMenuHandler,
-  initial: ButtonView = idleView(),
+  held: ButtonHeld,
+  look: { size: number; color: string },
+  initial: ButtonView,
 ): Promise<SaveButton> => {
   const ui = await createShadowRootUi(ctx, {
     name: 'xgs-save-button',
     position: 'inline',
-    anchor: actionBar,
+    // 函数形式：WXT 在 mount() 时才解析，不缓存解析结果
+    anchor: () => held.actionBar,
     append: 'last',
     // 挡住键盘事件冒泡，否则在按钮上按键会触发 X 的 j/k/l 等快捷键
     isolateEvents: true,
@@ -170,13 +185,12 @@ export const mountSaveButton = async (
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'save';
-      const look = nativeIconLook(actionBar);
       button.style.setProperty('--icon', `${look.size}px`);
       button.style.setProperty('--fg', look.color);
       button.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
-        onClick();
+        held.onClick?.();
       });
       const live = document.createElement('span');
       live.className = 'sr-only';
@@ -186,7 +200,8 @@ export const mountSaveButton = async (
       const requestMenu = (e: Event) => {
         // 键盘触发的 contextmenu 没有指针类型（pointerType 为空）
         const viaKeyboard = !(e instanceof PointerEvent) || e.pointerType === '';
-        if (!onContextMenu(button, menu, viaKeyboard)) return;
+        // 已移除（回调已清空）：不拦截，浏览器原生菜单照常出现
+        if (!held.onContextMenu?.(button, menu, viaKeyboard)) return;
         e.preventDefault();
         e.stopPropagation();
       };
@@ -197,8 +212,35 @@ export const mountSaveButton = async (
       });
       return { button, live, menu };
     },
+    // 菜单开着时被移除也要注销它在 window 上的监听（见 PresetMenu.dispose）
+    onRemove(parts) {
+      parts?.menu.dispose();
+    },
   });
   ui.mount();
   renderButton(ui, initial);
+  // 移除后清空引用：WXT 留在 ctx 上的 remove 闭包就到不了推文 DOM。
+  // 扩展失效时 WXT 调的是原 remove，此时整个脚本都要退出，不清空也无妨
+  const removeUi = ui.remove;
+  ui.remove = () => {
+    try {
+      removeUi();
+    } finally {
+      held.actionBar = null;
+      held.onClick = null;
+      held.onContextMenu = null;
+    }
+  };
   return ui;
 };
+
+/** 在操作栏末尾挂一个按钮。点击事件不冒泡，避免触发 X 在推文卡片上的「进入详情页」 */
+export const mountSaveButton = async (
+  ctx: ContentScriptContext,
+  actionBar: Element,
+  onClick: () => void,
+  onContextMenu: ContextMenuHandler,
+  initial: ButtonView = idleView(),
+): Promise<SaveButton> =>
+  // 本函数里不定义任何闭包：参数只交给 held，外观在这里先算好
+  createButtonUi(ctx, { actionBar, onClick, onContextMenu }, nativeIconLook(actionBar), initial);

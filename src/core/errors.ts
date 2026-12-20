@@ -53,3 +53,12 @@ export const errorOf = (code: JobErrorCode, err: unknown): JobError => ({
   code,
   detail: messageOf(err),
 });
+
+/**
+ * 下载中断 → JobError。reason 是 chrome.downloads 的中断原因（如 USER_CANCELED、FILE_FAILED）：
+ * 用户在「另存为」对话框里点取消算取消，其余算保存失败，原因作为细节
+ */
+export const saveErrorOf = (reason: string | undefined): JobError => {
+  if (reason === 'USER_CANCELED') return { code: 'cancelled' };
+  return reason ? { code: 'saveFailed', detail: reason } : { code: 'saveFailed' };
+};

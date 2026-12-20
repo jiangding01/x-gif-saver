@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { describeError } from '../ui/errorText';
-import { errorOf, jobError, toJobError, wrapError } from './errors';
+import { errorOf, jobError, saveErrorOf, toJobError, wrapError } from './errors';
 
 describe('错误码', () => {
   it('jobError 抛出的错误能还原出码与细节', () => {
@@ -34,5 +34,12 @@ describe('错误码', () => {
     expect(describeError({ code: 'cancelled' })).toBe('Cancelled');
     // 不认识的码（版本不一致）按未知错误显示
     expect(describeError({ code: 'nope' as never })).toBe('Unknown error');
+  });
+
+  it('下载中断：用户取消算取消，其余算保存失败并带上原因', () => {
+    expect(saveErrorOf('USER_CANCELED')).toEqual({ code: 'cancelled' });
+    expect(saveErrorOf('FILE_FAILED')).toEqual({ code: 'saveFailed', detail: 'FILE_FAILED' });
+    expect(saveErrorOf(undefined)).toEqual({ code: 'saveFailed' });
+    expect(saveErrorOf('')).toEqual({ code: 'saveFailed' });
   });
 });

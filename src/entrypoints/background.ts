@@ -1,15 +1,17 @@
 // background（Service Worker）：任务调度中心。
-//   - 接收 content script 的下载请求 → 读设置、生成 Job → 交给 offscreen
-//   - 转发 offscreen 的进度/结果给发起请求的标签页（带上 requestId + mediaId，content 据此找到按钮）
-//   - 用 chrome.downloads 落盘，下载结束后通知 offscreen 回收 blob URL
+//   - 接收 content script 的下载请求 → 读设置、生成 Job（文件名序号按 content 给的 numbering）→ 交给 offscreen
+//   - 转发 offscreen 的进度/失败给发起请求的标签页（带上 requestId + mediaId，content 据此找到按钮）
+//   - 转换完成：先告诉标签页「保存中」，再用 chrome.downloads 落盘；下载真正结束（complete）才发 job:done，
+//     中断（含「另存为」对话框里点取消）发 job:error。无论结果如何都通知 offscreen 回收 blob URL
+//   - 每次 SW 启动都（幂等地）创建浏览器右键菜单项
 //
-// SW 可能在转换途中被回收（风险 R3）：任务表与已取消的请求存进 storage.session，重启后从中恢复，
-// 否则进度消息无处转发、转好的 GIF 也不会下载。content 另有超时兜底。
+// SW 可能在转换或下载途中被回收（风险 R3）：任务表、已取消的请求、未结束的下载存进 storage.session，
+// 重启后从中恢复，并查一次下载的当前状态补上期间错过的结束事件。content 另有超时兜底。
 
 import { i18n } from '#i18n';
-import { browser, defineBackground, storage } from '#imports';
-import { errorOf } from '../core/errors';
-import { renderFilename } from '../core/filename';
+import { type Browser, browser, defineBackground, storage } from '#imports';
+import { errorOf, saveErrorOf } from '../core/errors';
+import { ordinalOf, renderFilename } from '../core/filename';
 import {
   type ContentCommand,
   isToBackground,
@@ -17,23 +19,36 @@ import {
   type ToOffscreen,
 } from '../core/messages';
 import { resolvePreset, settingsItem } from '../core/settings';
-import type { Job } from '../core/types';
+import type { FinalParams, Job } from '../core/types';
 
 type JobMeta = { tabId: number; filename: string; requestId: string; mediaId: string };
-type Persisted = { jobs: Record<string, JobMeta>; cancelled: string[] };
+/** 已开始、还没结束的下载：结束时回收 blob，并把结果（完成或中断）告诉发起请求的标签页 */
+type PendingDownload = {
+  blobUrl: string;
+  tabId: number;
+  requestId: string;
+  mediaId: string;
+  params: FinalParams;
+};
+type Persisted = {
+  jobs: Record<string, JobMeta>;
+  cancelled: string[];
+  /** 下载 ID → 未结束的下载；旧版本存的数据没有这个字段 */
+  downloads?: Record<string, PendingDownload>;
+};
 
 const OFFSCREEN_PATH = '/offscreen.html';
 /** 已取消请求最多记多少个（只为挡住取消后迟到的结果，不需要长期保留） */
 const MAX_CANCELLED = 50;
 
 const persistedItem = storage.defineItem<Persisted>('session:jobs', {
-  fallback: { jobs: {}, cancelled: [] },
+  fallback: { jobs: {}, cancelled: [], downloads: {} },
 });
 
 export default defineBackground(() => {
   const jobs = new Map<string, JobMeta>();
   const cancelled = new Set<string>();
-  const blobByDownloadId = new Map<number, string>();
+  const pending = new Map<number, PendingDownload>();
   /** 待下载的 blob URL → 文件名，供 onDeterminingFilename 认领自己的下载 */
   const filenameByBlobUrl = new Map<string, string>();
   let creating: Promise<void> | null = null;
@@ -44,12 +59,19 @@ export default defineBackground(() => {
     .then((saved) => {
       for (const [id, meta] of Object.entries(saved.jobs)) jobs.set(id, meta);
       for (const id of saved.cancelled) cancelled.add(id);
+      for (const [id, download] of Object.entries(saved.downloads ?? {})) {
+        pending.set(Number(id), download);
+      }
     })
     // 读不到就当没有旧任务，不能让之后的所有消息都卡在 await 上
     .catch(() => {});
   const persist = () =>
     void persistedItem
-      .setValue({ jobs: Object.fromEntries(jobs), cancelled: [...cancelled] })
+      .setValue({
+        jobs: Object.fromEntries(jobs),
+        cancelled: [...cancelled],
+        downloads: Object.fromEntries(pending),
+      })
       .catch(() => {});
   const forgetJob = (jobId: string) => {
     jobs.delete(jobId);
@@ -96,7 +118,65 @@ export default defineBackground(() => {
       jobs.delete(jobId);
       await toOffscreen({ target: 'offscreen', type: 'job:cancel', jobId }).catch(() => {});
     }
+    // 已在下载（或开着「另存为」对话框）的也取消：随后的 interrupted 事件走 settle，已取消 → 只回收 blob
+    for (const [downloadId, download] of pending) {
+      if (download.requestId !== requestId) continue;
+      await browser.downloads.cancel(downloadId).catch(() => {});
+    }
     persist();
+  };
+
+  /**
+   * 下载结束（complete / interrupted）：回收 blob，把结果告诉标签页。
+   * 幂等：onChanged 事件、登记后的状态查询、SW 重启后的补查可能都会走到这里，只有第一次生效
+   */
+  const settle = (downloadId: number, state: 'complete' | 'interrupted', reason?: string) => {
+    const download = pending.get(downloadId);
+    if (!download) return;
+    pending.delete(downloadId);
+    // 下载在 onDeterminingFilename 之前就中断时，登记的文件名不会被认领，这里一并清掉
+    filenameByBlobUrl.delete(download.blobUrl);
+    persist();
+    void toOffscreen({ target: 'offscreen', type: 'blob:revoke', blobUrl: download.blobUrl }).catch(
+      () => {},
+    );
+    // 用户已取消（按钮已回到空闲）：不再通知
+    if (cancelled.has(download.requestId)) return;
+    const { tabId, requestId, mediaId } = download;
+    if (state === 'complete') {
+      toTabId(tabId, {
+        target: 'content',
+        type: 'job:done',
+        requestId,
+        mediaId,
+        params: download.params,
+      });
+    } else {
+      toTabId(tabId, {
+        target: 'content',
+        type: 'job:error',
+        requestId,
+        mediaId,
+        error: saveErrorOf(reason),
+      });
+    }
+  };
+
+  /**
+   * 查一次下载的当前状态，已结束就 settle：结束事件可能早于登记到达（竞态），
+   * 或发生在 SW 被回收期间。查不到该下载（已被用户从下载列表删除等）按中断处理；查询本身失败则等事件
+   */
+  const reconcile = async (downloadId: number) => {
+    let items: { state?: string; error?: string }[];
+    try {
+      items = await browser.downloads.search({ id: downloadId });
+    } catch {
+      return;
+    }
+    const [item] = items;
+    if (!item) settle(downloadId, 'interrupted');
+    else if (item.state === 'complete') settle(downloadId, 'complete');
+    else if (item.state === 'interrupted') settle(downloadId, 'interrupted', item.error);
   };
 
   browser.runtime.onMessage.addListener((msg: unknown, sender) => {
@@ -111,10 +191,11 @@ export default defineBackground(() => {
           try {
             const settings = await settingsItem.getValue();
             const preset = resolvePreset(settings, msg.presetId);
-            const total = msg.sources.length;
             for (const [i, source] of msg.sources.entries()) {
               // 用户在 background 处理期间已取消：剩下的 GIF 不再开始
               if (cancelled.has(requestId)) return;
+              // 序号按推文里的位置（重试只带失败项、右键只存其中一个时不从 1 重新编号）
+              const { index, total } = ordinalOf(msg.numbering, i, msg.sources.length);
               const job: Job = {
                 id: crypto.randomUUID(),
                 source,
@@ -123,7 +204,7 @@ export default defineBackground(() => {
                   settings.filenameTemplate,
                   settings.subfolder,
                   source,
-                  i + 1,
+                  index,
                   total,
                 ),
               };
@@ -196,37 +277,69 @@ export default defineBackground(() => {
           // 找不到：已取消（取消时已移出任务表），或任务表丢失。都不下载，只回收 blob
           if (!meta || cancelled.has(meta.requestId)) {
             if (meta) forgetJob(msg.jobId);
-            await toOffscreen({ target: 'offscreen', type: 'blob:revoke', blobUrl: msg.blobUrl });
+            await toOffscreen({
+              target: 'offscreen',
+              type: 'blob:revoke',
+              blobUrl: msg.blobUrl,
+            }).catch(() => {});
             return;
           }
           forgetJob(msg.jobId);
+          // 先告诉标签页「保存中」，真正落盘（onChanged 的 complete）才发 job:done。
+          // Chrome 在下载项创建后 download() 就返回，开了「下载前询问保存位置」时对话框在那之后才弹出，
+          // 在对话框里点取消经 onChanged 的 interrupted + USER_CANCELED 到达。先发 saving 再调用 download()
+          // 是为了不依赖这个时序：即使某个版本要等对话框关闭才返回，按钮也已显示「保存中」
+          toTabId(meta.tabId, {
+            target: 'content',
+            type: 'job:progress',
+            requestId: meta.requestId,
+            mediaId: meta.mediaId,
+            stage: 'saving',
+            ratio: 1,
+          });
           // 先登记再下载：onDeterminingFilename 可能早于 download() 返回 downloadId 触发
           filenameByBlobUrl.set(msg.blobUrl, meta.filename);
+          let downloadId: number;
           try {
-            const downloadId = await browser.downloads.download({
+            downloadId = await browser.downloads.download({
               url: msg.blobUrl,
               filename: meta.filename,
               conflictAction: 'uniquify',
             });
-            blobByDownloadId.set(downloadId, msg.blobUrl);
-            toTabId(meta.tabId, {
-              target: 'content',
-              type: 'job:done',
-              requestId: meta.requestId,
-              mediaId: meta.mediaId,
-              params: msg.params,
-            });
           } catch (err) {
             filenameByBlobUrl.delete(msg.blobUrl);
-            await toOffscreen({ target: 'offscreen', type: 'blob:revoke', blobUrl: msg.blobUrl });
+            // 先通知再回收：回收失败也不能让按钮停在「保存中」
             toTabId(meta.tabId, {
               target: 'content',
               type: 'job:error',
               requestId: meta.requestId,
               mediaId: meta.mediaId,
-              error: errorOf('saveFailed', err),
+              // 兜底：用户取消通常经 onChanged 到达（见上），万一 download() 因取消被拒绝，也按取消显示
+              error: /cancel/i.test(String(err))
+                ? { code: 'cancelled' }
+                : errorOf('saveFailed', err),
             });
+            void toOffscreen({
+              target: 'offscreen',
+              type: 'blob:revoke',
+              blobUrl: msg.blobUrl,
+            }).catch(() => {});
+            return;
           }
+          pending.set(downloadId, {
+            blobUrl: msg.blobUrl,
+            tabId: meta.tabId,
+            requestId: meta.requestId,
+            mediaId: meta.mediaId,
+            params: msg.params,
+          });
+          persist();
+          // 调用 download() 期间用户取消了：取消这次下载，随后的 interrupted 事件走 settle 回收 blob
+          if (cancelled.has(meta.requestId)) {
+            await browser.downloads.cancel(downloadId).catch(() => {});
+          }
+          // 结束事件可能早于上面的登记到达，查一次补上
+          await reconcile(downloadId);
           return;
         }
       }
@@ -249,22 +362,19 @@ export default defineBackground(() => {
   // 浏览器右键菜单「保存为 GIF」（M2-5）：操作栏按钮失效时兜底。只在 x.com / twitter.com 上出现；
   // 具体存哪个 GIF 由 content script 按右键位置判断。X 在 GIF 播放器上拦截了右键（风险 R4），
   // content script 只对 GIF 播放器放行浏览器菜单
+  //
+  // 每次 SW 启动都创建一次（幂等）：只在 onInstalled 里创建时，停用再启用扩展后菜单项可能丢失而
+  // onInstalled 不触发。已存在时 create 报「重复 id」，在回调里读掉 lastError（否则控制台报未检查的错误），
+  // 改为按当前设置更新：浏览器换了界面语言后标题随之刷新
   const CONTEXT_MENU_ID = 'save-gif';
-  browser.runtime.onInstalled.addListener(() => {
-    void browser.contextMenus.removeAll().then(() =>
-      browser.contextMenus.create({
-        id: CONTEXT_MENU_ID,
-        title: i18n.t('contextMenu.save'),
-        contexts: ['page', 'link', 'image', 'video', 'selection'],
-        documentUrlPatterns: ['https://x.com/*', 'https://twitter.com/*'],
-      }),
-    );
-  });
-  // 菜单项在安装时创建、跨重启保留；浏览器换了界面语言要重启才生效，启动时按当前语言刷新标题
-  browser.runtime.onStartup.addListener(() => {
-    void browser.contextMenus
-      .update(CONTEXT_MENU_ID, { title: i18n.t('contextMenu.save') })
-      .catch(() => {});
+  const menuProps = {
+    title: i18n.t('contextMenu.save'),
+    contexts: ['page', 'link', 'image', 'video', 'selection'],
+    documentUrlPatterns: ['https://x.com/*', 'https://twitter.com/*'],
+  } satisfies Omit<Browser.contextMenus.CreateProperties, 'id'>;
+  browser.contextMenus.create({ id: CONTEXT_MENU_ID, ...menuProps }, () => {
+    if (!browser.runtime.lastError) return;
+    void browser.contextMenus.update(CONTEXT_MENU_ID, menuProps).catch(() => {});
   });
   browser.contextMenus.onClicked.addListener((info, tab) => {
     if (info.menuItemId !== CONTEXT_MENU_ID || tab?.id === undefined) return;
@@ -285,11 +395,26 @@ export default defineBackground(() => {
   browser.downloads.onChanged.addListener((delta) => {
     const state = delta.state?.current;
     if (state !== 'complete' && state !== 'interrupted') return;
-    const blobUrl = blobByDownloadId.get(delta.id);
-    if (!blobUrl) return;
-    blobByDownloadId.delete(delta.id);
-    // 下载在 onDeterminingFilename 之前就中断时，登记的文件名不会被认领，这里一并清掉
-    filenameByBlobUrl.delete(blobUrl);
-    void toOffscreen({ target: 'offscreen', type: 'blob:revoke', blobUrl });
+    void (async () => {
+      // SW 刚被事件唤醒时，未结束的下载还在从 storage.session 恢复
+      await restored;
+      if (!pending.has(delta.id)) return;
+      if (state === 'complete') {
+        settle(delta.id, 'complete');
+        return;
+      }
+      // 中断原因（USER_CANCELED 等）通常随事件一起来，没有时再查一次
+      let reason = delta.error?.current;
+      if (!reason) {
+        const [item] = await browser.downloads.search({ id: delta.id }).catch(() => []);
+        reason = item?.error;
+      }
+      settle(delta.id, 'interrupted', reason);
+    })();
+  });
+
+  // SW 被回收期间结束的下载收不到事件：恢复后逐个查一次当前状态
+  void restored.then(() => {
+    for (const downloadId of [...pending.keys()]) void reconcile(downloadId);
   });
 });

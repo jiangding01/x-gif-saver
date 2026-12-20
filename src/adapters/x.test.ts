@@ -195,9 +195,18 @@ describe('gifPlayerAt / gifsAt（右键菜单兜底）', () => {
     mount(tweet(player('A1') + player('A2')));
     const overlay = document.querySelectorAll('.overlay')[1] as Element;
     expect(gifPlayerAt(overlay)?.getAttribute('src')).toContain('A2');
-    expect(gifsAt(overlay, '/home')).toEqual([
-      { mediaId: 'A2', mp4Url: mp4UrlFor('A2'), author: 'alice', tweetId: '111' },
-    ]);
+    // 推文有两个 GIF：带上它的序号，文件名与按钮存全部时的 _2 一致
+    expect(gifsAt(overlay, '/home')).toEqual({
+      sources: [{ mediaId: 'A2', mp4Url: mp4UrlFor('A2'), author: 'alice', tweetId: '111' }],
+      numbering: { total: 2, indexes: [2] },
+    });
+  });
+
+  it('推文只有一个 GIF：不带序号', () => {
+    mount(tweet(player('A1') + quote(player('IN'))));
+    expect(gifsAt(at('.overlay'), '/home')).toEqual({
+      sources: [{ mediaId: 'A1', mp4Url: mp4UrlFor('A1'), author: 'alice', tweetId: '111' }],
+    });
   });
 
   it('普通视频播放器不算 GIF', () => {
@@ -212,16 +221,23 @@ describe('gifPlayerAt / gifsAt（右键菜单兜底）', () => {
 
   it('右键在推文正文：存这条推文自己的全部 GIF，不含引用推文的', () => {
     mount(tweet(`<p class="text">hi</p>${player('OUT')}${quote(player('IN'))}`));
-    expect(gifsAt(at('.text'), '/home')?.map((g) => g.mediaId)).toEqual(['OUT']);
+    expect(gifsAt(at('.text'), '/home')).toEqual({
+      sources: [{ mediaId: 'OUT', mp4Url: mp4UrlFor('OUT'), author: 'alice', tweetId: '111' }],
+    });
   });
 
   it('右键在引用卡片里的 GIF：归属取引用卡片里的 status 链接，拿不到时留空', () => {
-    mount(tweet(quote(`<a href="/carol/status/333">x</a>${player('IN')}`)));
-    expect(gifsAt(at('div[role="link"] .overlay'), '/home')).toEqual([
-      { mediaId: 'IN', mp4Url: mp4UrlFor('IN'), author: 'carol', tweetId: '333' },
-    ]);
+    // 外层推文另有两个 GIF：引用卡片里的 GIF 不属于外层，不带序号
+    mount(
+      tweet(
+        player('O1') + player('O2') + quote(`<a href="/carol/status/333">x</a>${player('IN')}`),
+      ),
+    );
+    expect(gifsAt(at('div[role="link"] .overlay'), '/home')).toEqual({
+      sources: [{ mediaId: 'IN', mp4Url: mp4UrlFor('IN'), author: 'carol', tweetId: '333' }],
+    });
     mount(tweet(quote(player('IN2'))));
-    expect(gifsAt(at('div[role="link"] .overlay'), '/home')?.[0]).toMatchObject({
+    expect(gifsAt(at('div[role="link"] .overlay'), '/home')?.sources[0]).toMatchObject({
       mediaId: 'IN2',
       author: '',
       tweetId: '',
@@ -230,9 +246,24 @@ describe('gifPlayerAt / gifsAt（右键菜单兜底）', () => {
 
   it('大图弹窗里的 GIF：作者与推文 ID 来自地址栏', () => {
     mount(`<div role="dialog" aria-modal="true">${player('MMM')}</div>`);
-    expect(gifsAt(at('.overlay'), '/bob/status/222/video/1')).toEqual([
-      { mediaId: 'MMM', mp4Url: mp4UrlFor('MMM'), author: 'bob', tweetId: '222' },
-    ]);
+    expect(gifsAt(at('.overlay'), '/bob/status/222/video/1')).toEqual({
+      sources: [{ mediaId: 'MMM', mp4Url: mp4UrlFor('MMM'), author: 'bob', tweetId: '222' }],
+    });
+  });
+
+  it('大图弹窗里有多个 GIF：带上序号；右侧 article 里的 GIF 不计入', () => {
+    mount(
+      `<div role="dialog" aria-modal="true">${player('M1')}${player('M2')}<article data-testid="tweet">${statusTime('/bob/status/222')}${player('R1')}</article></div>`,
+    );
+    const second = document.querySelectorAll('.overlay')[1] as Element;
+    expect(gifsAt(second, '/bob/status/222/video/2')).toEqual({
+      sources: [{ mediaId: 'M2', mp4Url: mp4UrlFor('M2'), author: 'bob', tweetId: '222' }],
+      numbering: { total: 2, indexes: [2] },
+    });
+    // 右键在弹窗其他位置：存全部，不带序号
+    expect(
+      gifsAt(at('[role="dialog"]'), '/bob/status/222/video/1')?.sources.map((g) => g.mediaId),
+    ).toEqual(['M1', 'M2']);
   });
 
   it('没有 GIF 的推文、推文外：返回 null', () => {
