@@ -2,7 +2,8 @@
 // 纯函数：消息 → 任务状态 → 按钮视图，content script 只负责路由与定时器，便于单测。
 
 import { i18n } from '#i18n';
-import type { ToContent } from '../core/messages';
+import { ordinalOf } from '../core/filename';
+import type { Numbering, ToContent } from '../core/messages';
 import { toMB } from '../core/presets';
 import type { FinalParams, GifSource, JobStage } from '../core/types';
 import { describeError } from './errorText';
@@ -30,6 +31,8 @@ export type Task = {
   preset?: PickedPreset;
   /** mediaId → 状态 */
   jobs: Map<string, JobState>;
+  /** 各 GIF 在推文里的序号（文件名 _N 后缀）：失败重试只带失败项时沿用，不重新从 1 编号 */
+  numbering: { total: number; indexOf: Record<string, number> };
 };
 
 export type ButtonKind = 'idle' | 'queued' | 'progress' | 'done' | 'error';
@@ -86,15 +89,36 @@ export const overallRatio = (stage: JobStage, ratio: number): number => {
   }
 };
 
+/**
+ * @param numbering sources 在推文里的序号；不传（或不合法）时按 sources 的顺序编号 1..n
+ */
 export const createTask = (
   requestId: string,
   sources: GifSource[],
   preset?: PickedPreset,
-): Task => ({
-  requestId,
-  sources,
-  ...(preset ? { preset } : {}),
-  jobs: new Map(sources.map((s) => [s.mediaId, { phase: 'queued', ratio: 0 }])),
+  numbering?: Numbering,
+): Task => {
+  const indexOf: Record<string, number> = {};
+  let total = sources.length;
+  for (const [i, s] of sources.entries()) {
+    const ordinal = ordinalOf(numbering, i, sources.length);
+    indexOf[s.mediaId] = ordinal.index;
+    total = ordinal.total;
+  }
+  return {
+    requestId,
+    sources,
+    ...(preset ? { preset } : {}),
+    jobs: new Map(sources.map((s) => [s.mediaId, { phase: 'queued', ratio: 0 }])),
+    numbering: { total, indexOf },
+  };
+};
+
+/** 按任务记下的序号，给其中一组 GIF（例如失败项）生成 job:start 消息里的 numbering */
+export const numberingFor = (task: Task, sources: GifSource[]): Numbering => ({
+  total: task.numbering.total,
+  // 不属于本任务的 GIF 给 0：background 判为不合法，退回按顺序编号
+  indexes: sources.map((s) => task.numbering.indexOf[s.mediaId] ?? 0),
 });
 
 /** 应用一条 background 回传的消息；不属于本任务的消息原样返回 */
@@ -146,6 +170,16 @@ export const isSettled = (task: Task): boolean =>
  */
 export const isRunning = (task: Task): boolean =>
   !isSettled(task) && [...task.jobs.values()].some((j) => j.phase !== 'queued');
+
+/**
+ * 未结束的 GIF 都已转换完、在等下载落盘（「另存为」对话框可能开很久）。
+ * 看门狗对这种任务放宽超时，见 x.content.ts 的 SAVE_TIMEOUT_MS
+ */
+export const isAwaitingSave = (task: Task): boolean =>
+  !isSettled(task) &&
+  [...task.jobs.values()]
+    .filter((j) => j.phase !== 'done' && j.phase !== 'error')
+    .every((j) => j.phase === 'running' && j.stage === 'saving');
 
 /** 重试时只重跑失败的 GIF */
 export const failedSources = (task: Task): GifSource[] =>
@@ -215,6 +249,13 @@ export const viewOf = (task: Task | null): ButtonView => {
   const ratio =
     jobs.reduce((sum, j) => sum + (j.phase === 'done' || j.phase === 'error' ? 1 : j.ratio), 0) /
     jobs.length;
+  // 未结束的 GIF 都转换完、在等下载落盘（可能开着「另存为」对话框）：不显示百分比，此时点击会取消下载。
+  // 多 GIF 时只要还有一个在排队或转换，就仍显示转换进度，免得在「保存中」和「转换中」之间来回跳
+  if (isAwaitingSave(task)) {
+    const status = i18n.t('button.saving');
+    const label = i18n.t('button.clickToCancel', [status]);
+    return makeView('progress', ratio, status, label, label);
+  }
   const shrinking = jobs.some((j) => j.phase === 'running' && j.stage === 'shrinking');
   const percent = String(Math.floor(ratio * 100));
   const status = shrinking

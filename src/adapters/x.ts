@@ -6,6 +6,7 @@
 //   普通视频是 blob: / amplify_video / ext_tw_video，不会命中。
 // 懒加载时 <video> 可能还没有 src，此时用 poster 推导 mp4 地址。
 
+import type { Numbering } from '../core/messages';
 import type { GifSource } from '../core/types';
 
 const GIF_MP4_RE = /^https:\/\/video\.twimg\.com\/tweet_video\/([A-Za-z0-9_-]+)\.mp4(?:[?#]|$)/;
@@ -103,6 +104,13 @@ export const tweetTarget = (article: Element): GifTarget | null => {
   return actionBar ? { container: article, actionBar, sources } : null;
 };
 
+/** 弹窗媒体区（不在 article 里）的 GIF，即这条推文自己的全部 GIF */
+const modalGifs = (modal: Element, meta: { author: string; tweetId: string }): GifSource[] =>
+  toSources(
+    [...modal.querySelectorAll('video')].filter((v) => v.closest('article') === null),
+    meta,
+  );
+
 /**
  * 大图浏览弹窗（/<author>/status/<id>/video/1）。实测 GIF 不在任何 article 里，
  * 而是在弹窗的媒体区；底部有一排独立的操作栏。作者与推文 ID 只能从地址栏取。
@@ -113,8 +121,7 @@ export const modalTarget = (doc: Document, pathname: string): GifTarget | null =
   const meta = parseStatusHref(pathname);
   if (!meta) return null;
   const outsideArticle = (el: Element) => el.closest('article') === null;
-  const videos = [...modal.querySelectorAll('video')].filter(outsideArticle);
-  const sources = toSources(videos, meta);
+  const sources = modalGifs(modal, meta);
   if (sources.length === 0) return null;
   const actionBar = [...modal.querySelectorAll(ACTION_BAR_SELECTOR)].find(
     (g) => outsideArticle(g) && g.querySelector('article') === null && isActionBar(g),
@@ -142,39 +149,54 @@ const quoteMetaOf = (quote: Element): { author: string; tweetId: string } => {
   return { author: '', tweetId: '' };
 };
 
+/** 右键菜单的结果：要保存的 GIF，以及只存其中一个时它在推文里的序号（文件名 _N 后缀） */
+export type GifsAtResult = { sources: GifSource[]; numbering?: Numbering };
+
+/** 单个 GIF 在推文自己的 GIF 列表里的序号；推文只有一个 GIF 或找不到时不带 */
+const numberingIn = (own: GifSource[], mediaId: string): Numbering | undefined => {
+  const index = own.findIndex((s) => s.mediaId === mediaId) + 1;
+  return own.length > 1 && index > 0 ? { total: own.length, indexes: [index] } : undefined;
+};
+
 /**
  * 右键菜单「保存为 GIF」（M2-5）：按右键位置找要保存的 GIF，不依赖操作栏（按钮注入失效时的兜底）。
- * - 右键在 GIF 上：只存这一个；归属取所在推文（引用卡片里的算被引用推文，大图弹窗取地址栏）
+ * - 右键在 GIF 上：只存这一个；归属取所在推文（引用卡片里的算被引用推文，大图弹窗取地址栏）。
+ *   GIF 属于推文自己且推文有多个 GIF 时带上它的序号，文件名与操作栏按钮存全部时一致
  * - 右键在推文其他位置：存这条推文自己的全部 GIF（不含引用推文的）
  * 返回 null 表示这里没有 GIF
  */
-export const gifsAt = (el: Element, pathname: string): GifSource[] | null => {
+export const gifsAt = (el: Element, pathname: string): GifsAtResult | null => {
   const video = gifPlayerAt(el);
   const article = el.closest(TWEET_SELECTOR);
   if (video) {
     let meta: { author: string; tweetId: string } | null;
+    /** 推文自己的全部 GIF，用于算序号；引用卡片里的 GIF 不带序号 */
+    let own: GifSource[] = [];
     if (article && isInsideQuote(video, article)) {
       meta = quoteMetaOf(video.closest(QUOTE_SELECTOR) as Element);
     } else if (article) {
       meta = tweetMetaOf(article);
+      own = findOwnGifs(article);
     } else {
       meta = parseStatusHref(pathname);
+      const modal = video.closest(MODAL_SELECTOR);
+      if (modal) own = modalGifs(modal, meta ?? { author: '', tweetId: '' });
     }
     const sources = toSources([video], meta ?? { author: '', tweetId: '' });
-    return sources.length > 0 ? sources : null;
+    const [first] = sources;
+    if (!first) return null;
+    const numbering = numberingIn(own, first.mediaId);
+    return numbering ? { sources, numbering } : { sources };
   }
   if (article) {
     const sources = findOwnGifs(article);
-    return sources.length > 0 ? sources : null;
+    return sources.length > 0 ? { sources } : null;
   }
   const modal = el.closest(MODAL_SELECTOR);
   const meta = parseStatusHref(pathname);
   if (modal && meta) {
-    const sources = toSources(
-      [...modal.querySelectorAll('video')].filter((v) => v.closest('article') === null),
-      meta,
-    );
-    return sources.length > 0 ? sources : null;
+    const sources = modalGifs(modal, meta);
+    return sources.length > 0 ? { sources } : null;
   }
   return null;
 };

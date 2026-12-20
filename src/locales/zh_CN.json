@@ -12,6 +12,7 @@
     "clickToRetry": "$1，点击重试",
     "queued": "排队中",
     "busy": "转换中",
+    "saving": "保存中",
     "converting": "转换中 $1%",
     "shrinking": "超出体积上限，压缩中 $1%",
     "saved": "已保存 $1",

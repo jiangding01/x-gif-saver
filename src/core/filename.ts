@@ -1,4 +1,5 @@
 import { i18n } from '#i18n';
+import type { Numbering } from './messages';
 import type { GifSource, Settings } from './types';
 
 // 文件名模板渲染与校验（C6）。chrome.downloads 的 filename 是相对下载目录的路径，
@@ -87,6 +88,28 @@ export const renderFilename = (
   // 「..」「.」清洗后为空，被过滤掉，不会跳出下载目录
   const dir = expand(subfolder, vars).split(/[\\/]/).map(sanitizeSegment).filter(Boolean).join('/');
   return dir ? `${dir}/${base}.gif` : `${base}.gif`;
+};
+
+/**
+ * 第 i 个（从 0 开始，共 count 个）要保存的 GIF 在推文里的序号，供 renderFilename 的 index/total。
+ * numbering 合法（total 为正整数、indexes 与 sources 一一对应、每项是 1..total 的整数）时用它，
+ * 否则按 sources 的顺序编号（旧版 content script 不带 numbering）
+ */
+export const ordinalOf = (
+  numbering: Numbering | undefined,
+  i: number,
+  count: number,
+): { index: number; total: number } => {
+  if (numbering && Number.isInteger(numbering.total) && numbering.total > 0) {
+    const { total, indexes } = numbering;
+    const index = Array.isArray(indexes) ? indexes[i] : undefined;
+    const valid =
+      index !== undefined &&
+      indexes.length === count &&
+      indexes.every((n) => Number.isInteger(n) && n >= 1 && n <= total);
+    if (valid) return { index, total };
+  }
+  return { index: i + 1, total: count };
 };
 
 export type FilenameFields = Pick<Settings, 'filenameTemplate' | 'subfolder'>;

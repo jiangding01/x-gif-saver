@@ -12,6 +12,7 @@
     "clickToRetry": "$1 · click to retry",
     "queued": "Queued",
     "busy": "Converting",
+    "saving": "Saving",
     "converting": "Converting $1%",
     "shrinking": "Over the size limit, compressing $1%",
     "saved": "Saved $1",
