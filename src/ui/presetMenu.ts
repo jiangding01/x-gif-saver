@@ -137,6 +137,11 @@ export type PresetMenu = {
     viaKeyboard: boolean,
   ) => void;
   isOpen: () => boolean;
+  /**
+   * 按钮移除时调用：菜单开着时宿主被移出文档，popover 会被隐藏但不触发 toggle 事件，
+   * window 上的 scroll / resize 监听就注销不掉，经菜单项的回调一直引用推文。这里无条件清理
+   */
+  dispose: () => void;
 };
 
 /** 在按钮的 shadow 容器里建一个菜单（只建一次，每次打开时重填内容） */
@@ -264,5 +269,13 @@ export const createPresetMenu = (container: HTMLElement): PresetMenu => {
     initial?.scrollIntoView({ block: 'nearest' });
   };
 
-  return { open, isOpen: () => menu.matches(':popover-open') };
+  const dispose = () => {
+    window.removeEventListener('scroll', onViewportChange, true);
+    window.removeEventListener('resize', onViewportChange);
+    anchorEl = null;
+    // 菜单项的点击回调捕获着 content 的 onPick（其中引用推文容器），一并丢掉
+    menu.replaceChildren();
+  };
+
+  return { open, isOpen: () => menu.matches(':popover-open'), dispose };
 };

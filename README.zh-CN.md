@@ -10,7 +10,7 @@ X 会把上传的 GIF 转成 MP4 播放，网页上没法直接另存为 GIF。�
 
 ![演示：点「存 GIF」按钮，GIF 保存到下载目录的 X-GIF 文件夹](docs/media/demo.gif)
 
-> 当前状态：**v0.2.1**，已上架 [Chrome 应用商店](https://chromewebstore.google.com/detail/bpjdkoddggihnknnfobajbdfanknbcna)。界面支持英文和简体中文，跟随浏览器语言。GIF 默认存到下载目录的 `X-GIF/推文ID_作者.gif`；在设置页可以管理转换预设（尺寸、帧率、颜色数、抖动、体积上限），也可以改文件夹和文件名；右键按钮可临时换预设，浏览器右键菜单可兜底保存。后续计划见 [路线图](docs/ROADMAP.md)。
+> 当前状态：**v0.2.2**，已上架 [Chrome 应用商店](https://chromewebstore.google.com/detail/bpjdkoddggihnknnfobajbdfanknbcna)。界面支持英文和简体中文，跟随浏览器语言。GIF 默认存到下载目录的 `X-GIF/推文ID_作者.gif`；在设置页可以管理转换预设（尺寸、帧率、颜色数、抖动、体积上限），也可以改文件夹和文件名；右键按钮可临时换预设，浏览器右键菜单可兜底保存。后续计划见 [路线图](docs/ROADMAP.md)。
 
 ## 功能
 

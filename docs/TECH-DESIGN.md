@@ -42,7 +42,7 @@ X 会把用户上传的 GIF 转成 MP4 存储和播放，服务器上没有原�
 ### 3.1 入口
 
 1. **推文操作栏按钮（主入口）**：仅当推文**自己**带 GIF 时，在回复/转发/点赞/书签那一排末尾追加一个按钮。引用推文里的 GIF 不算（它属于被引用的那条推文）。覆盖时间线、详情页和大图浏览弹窗（弹窗挂在其底部操作栏）；私信已迁到 XChat，没有推文操作栏，由右键菜单兜底。
-2. **右键菜单「保存为 GIF」（兜底，M2-5）**：X 改版导致按钮注入失效时仍可用。菜单项只在 x.com / twitter.com 出现；content script 在捕获阶段记下最近一次右键的位置，点菜单后按位置找 GIF（`adapters/x.ts` 的 `gifsAt`）：右键在 GIF 上只存这一个，在推文其他位置存这条推文自己的全部 GIF，没找到时提示。X 在 GIF 播放器上可能拦截右键（风险 R4），content script 对 GIF 播放器上的右键截住事件、不让 X 收到，浏览器菜单才能弹出；其他位置不干预。推文上有「存 GIF」按钮时进度显示在按钮上，没有时页面底部用提示条（`ui/toast.ts`）显示
+2. **右键菜单「保存为 GIF」（兜底，M2-5）**：X 改版导致按钮注入失效时仍可用。菜单项只在 x.com / twitter.com 出现；content script 在捕获阶段记下最近一次右键的位置，点菜单后按位置找 GIF（`adapters/x.ts` 的 `gifsAt`）：右键在 GIF 上只存这一个（`gifsAt` 返回 `sources` 与 `numbering`，只存一个时也带它在推文里的序号，文件名仍是 `_N`），在推文其他位置存这条推文自己的全部 GIF，没找到时提示。X 在 GIF 播放器上可能拦截右键（风险 R4），content script 对 GIF 播放器上的右键截住事件、不让 X 收到，浏览器菜单才能弹出；其他位置不干预。推文上有「存 GIF」按钮时进度显示在按钮上，没有时页面底部用提示条（`ui/toast.ts`）显示
 3. **工具栏按钮**：点击打开设置页（`action.onClicked` → `runtime.openOptionsPage()`，已打开时切到该标签页），不需要额外权限。
 
 ### 3.2 按钮行为
@@ -69,15 +69,19 @@ X 会把用户上传的 GIF 转成 MP4 存储和播放，服务器上没有原�
 | 空闲   | GIF 下载图标（箭头与托盘留空，比例对齐 X 分享图标） | 开始下载   | 保存为 GIF                     |
 | 排队   | 转圈（点击后立即显示，不等后台回应）                | 取消       | 排队中，点击取消               |
 | 转换中 | 进度环，悬停/聚焦时中间显示 ✕                       | 取消       | 转换中 42%，点击取消           |
+| 保存中 | 进度环（同转换中，不显示百分比）                    | 取消下载   | 保存中，点击取消               |
 | 完成   | 绿色 ✓（3 秒后回到空闲）                            | 再次下载   | 已保存 1.6MB · 480×480 · 20fps |
 | 失败   | 红色 !（保持到点击）                                | 重试失败项 | 失败：原因，点击重试           |
+
+「保存中」：未结束的 GIF 都已转换完、在等浏览器写完文件（开了「下载前询问保存位置」时对话框可能开很久）；多个 GIF 里只要还有一个在排队或转换，仍显示转换进度。
 
 多个 GIF 时进度取平均（已结束的按 100% 计），全部完成才显示 ✓，任一失败（其余结束后）显示失败并只重试失败项。
 
 - **防重复点击**：距上次点击不足 500ms 的点击一律忽略（按推文计），双击只下载一次，也不会变成「开始又取消」
-- **取消**：按钮立即回到空闲；background 记下该请求已取消，未开始的 GIF 不再开始，已转好的不下载
+- **取消**：按钮立即回到空闲；background 记下该请求已取消，未开始的 GIF 不再开始，已转好的不下载，已在下载（含开着「另存为」对话框）的取消该下载。已知取舍：同一请求有多个 GIF 时，一个在保存中、另一个转换超时，取消会连带取消前者的下载
+- **文件名序号**：`job:start` 带可选的 `numbering`（每个 GIF 在推文里的序号与总数），background 建任务时按它给 `renderFilename` 传 `index` / `total`，失败重试沿用；`numbering` 不合法或缺失（旧版 content script）时按 `sources` 顺序编号（`core/filename.ts` 的 `ordinalOf`）
 - **状态共享**：任务按推文 ID 存，同一推文在时间线和弹窗里的按钮显示同一状态，按钮被 X 重挂后恢复
-- **超时兜底**：已开始转换的任务 120 秒收不到任何消息即判失败并通知后台取消；排队中的任务不计时
+- **超时兜底**：已开始转换的任务 120 秒收不到任何消息即判失败并通知后台取消；排队中的任务不计时；「保存中」的任务放宽到 10 分钟（对话框可能开很久）
 - **无障碍**：状态写入 `title` 与 `aria-label`、转换中 `aria-busy`；完成与失败经隐藏的 `aria-live` 播报；`prefers-reduced-motion` 时关闭动画
 
 ### 3.4 视觉
@@ -115,7 +119,7 @@ content script 另有两条只发给 background 的消息：按钮右键菜单�
 
 - 数据单向流动，进度沿原路返回，无循环依赖
 - offscreen 只能用 runtime 消息，且 `runtime.sendMessage` 是广播 → 每条消息带 `target` 字段（`core/messages.ts`）
-- offscreen 不能调用 `chrome.downloads` → 生成 blob URL 交给 background 下载，下载结束（complete/interrupted）后通知 offscreen `revokeObjectURL`
+- offscreen 不能调用 `chrome.downloads` → 生成 blob URL 交给 background 下载。转换完成时 background 先发「保存中」进度、再调用 `downloads.download()`；`download()` 返回只代表下载开始，`job:done` 要等 `downloads.onChanged` 的 `complete` 才发，`interrupted` 发 `job:error`（`core/errors.ts` 的 `saveErrorOf`：`USER_CANCELED` 算取消，其余算保存失败）。未结束的下载存进 `storage.session`，SW 重启后逐个查一次状态补上错过的结束事件；无论结果如何，下载结束后都通知 offscreen `revokeObjectURL`
 - 失败消息带 `error: JobError`（错误码 + 细节）而不是文案，content 收到后按界面语言翻译（§3.5）
 
 ### 4.1 目录
@@ -144,15 +148,17 @@ content script 另有两条只发给 background 的消息：按钮右键菜单�
 │   │   ├── dither.ts     有序抖动：Bayer 8×8、rgb565 惰性查找表
 │   │   └── encoders/     编码器注册表与实现
 │   ├── ui/
-│   │   ├── button.ts     操作栏「存 GIF」按钮（Shadow DOM）
-│   │   ├── presetMenu.ts 按钮的右键预设菜单（Popover）
+│   │   ├── button.ts     操作栏「存 GIF」按钮（Shadow DOM；对 WXT 的 anchor 与回调经可清空的持有对象，移除时清空）
+│   │   ├── presetMenu.ts 按钮的右键预设菜单（Popover；`dispose()` 在按钮移除时清理监听）
+│   │   ├── registry.ts   推文 ID → 存活按钮的登记表：每轮扫描清理已脱离文档的按钮并 remove()（纯逻辑，不依赖 WXT）
 │   │   ├── state.ts      按钮状态纯函数：消息 → 任务状态 → 按钮视图（content script 只管路由与定时器）
 │   │   ├── toast.ts      右键菜单兜底的进度提示条
 │   │   ├── font.ts       注入界面用的字体栈，与 X 一致（TwitterChirp 打头），菜单与提示条共用
 │   │   └── errorText.ts  把错误码翻译成当前语言
 │   ├── locales/          界面文案：en.json（默认）与 zh_CN.json；locales.test.ts 检查键名与格式
 │   ├── testing/
-│   │   └── i18n.ts       单测用的 #i18n：读 en.json（vitest.config.ts 里配置别名），断言按英文写
+│   │   ├── i18n.ts       单测用的 #i18n：读 en.json（vitest.config.ts 里配置别名），断言按英文写
+│   │   └── imports.ts    单测用的 #imports 占位：被调用即抛错，用到 WXT 的测试自己 vi.mock
 │   ├── entrypoints/
 │   │   ├── background.ts
 │   │   ├── x.content.ts
@@ -284,20 +290,23 @@ Settings = { defaultPresetId, presets: Preset[], filenameTemplate, subfolder }
 
 ## 8. 风险与脆弱假设
 
-| #   | 假设                                                                                                   | 不成立时                                                                                                                                                                                                                        | 何时验证                                                                                                        |
-| --- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| R1  | offscreen 创建的 blob URL 能被 background 的 `chrome.downloads` 下载（同属扩展 origin）                | offscreen 改为生成 data URL 交给 background；几 MB 文件无压力                                                                                                                                                                   | ✅ 2026-11-12 实测成立（179 帧 GIF 正常下载）                                                                   |
-| R2  | 引用推文容器是 article 内带 `role="link"` 的 div；操作栏是 article 内不在引用卡片里的 `[role="group"]` | 改 `adapters/x.ts` 的 `isInsideQuote` 与操作栏定位，并补单测                                                                                                                                                                    | ✅ 2026-11-11 实测成立；大图弹窗的 GIF 不在 article 里，已单独适配（`modalTarget`），见决策记录                 |
-| R3  | SW 在转换期间因持续收到进度消息而保持存活                                                              | 已缓解：任务表与已取消请求存进 `storage.session`，SW 重启后恢复；content 侧 120 秒超时兜底                                                                                                                                      | M1-5 已缓解（未做强制停止 SW 的实测）                                                                           |
-| R4  | 右键 X 的 GIF 时浏览器菜单的 `contexts: ['video']` 能命中（X 播放器上有覆盖层，可能拦截）              | 2026-11-12 实测：首次在播放中的 GIF 上 4 个位置模拟右键均被 X `preventDefault`，之后未复现。改为 `contexts: ['page', …]` + content script 记右键位置定位推文，并对 GIF 播放器上的右键截住事件让浏览器菜单弹出                   | ✅ 2026-11-12 已按不成立处理                                                                                    |
-| R5  | 插件重新加载或更新后，已打开的 X 页面里旧 content script 会自行停止                                    | 不成立：Chrome 不替换也不停止旧脚本，它继续响应 DOM 变动，但 `chrome.i18n` / `chrome.runtime` 已不可用，调用即报错。扫描、点击、右键入口先查 `ctx.isInvalid`，失效即触发清理、移除旧按钮；e2e 用 `chrome.runtime.reload()` 回归 | ✅ 2026-11-12 已修复（v0.2.1）                                                                                  |
-| R5  | gifenc + 有序抖动的画质够用                                                                            | 进入 M3 接入 gifski（AGPL，自用无碍）                                                                                                                                                                                           | ✅ 2026-11-12：179 帧 480×480 PSNR 36.96dB / 1.64MB，ffmpeg 有序抖动 37.11dB / 2.11MB，误差扩散 42.5dB / 4.51MB |
-| R6  | X 的 `data-testid="tweet"` 保持不变                                                                    | 改 `TWEET_SELECTOR`；右键菜单仍可兜底                                                                                                                                                                                           | 持续                                                                                                            |
-| R7  | `chrome.downloads.download` 传入的 `filename` 会生效                                                   | 已发生：其他扩展监听 `onDeterminingFilename` 时被忽略，存成 UUID；已改为自己监听并认领自己的下载（多扩展冲突时以最后安装的为准）                                                                                                | ✅ 2026-11-12 修复并实测                                                                                        |
+| #   | 假设                                                                                                                                                | 不成立时                                                                                                                                                                                                                        | 何时验证                                                                                                        |
+| --- | --------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| R1  | offscreen 创建的 blob URL 能被 background 的 `chrome.downloads` 下载（同属扩展 origin）                                                             | offscreen 改为生成 data URL 交给 background；几 MB 文件无压力                                                                                                                                                                   | ✅ 2026-11-12 实测成立（179 帧 GIF 正常下载）                                                                   |
+| R2  | 引用推文容器是 article 内带 `role="link"` 的 div；操作栏是 article 内不在引用卡片里的 `[role="group"]`                                              | 改 `adapters/x.ts` 的 `isInsideQuote` 与操作栏定位，并补单测                                                                                                                                                                    | ✅ 2026-11-11 实测成立；大图弹窗的 GIF 不在 article 里，已单独适配（`modalTarget`），见决策记录                 |
+| R3  | SW 在转换期间因持续收到进度消息而保持存活                                                                                                           | 已缓解：任务表与已取消请求存进 `storage.session`，SW 重启后恢复；content 侧 120 秒超时兜底                                                                                                                                      | M1-5 已缓解（未做强制停止 SW 的实测）                                                                           |
+| R4  | 右键 X 的 GIF 时浏览器菜单的 `contexts: ['video']` 能命中（X 播放器上有覆盖层，可能拦截）                                                           | 2026-11-12 实测：首次在播放中的 GIF 上 4 个位置模拟右键均被 X `preventDefault`，之后未复现。改为 `contexts: ['page', …]` + content script 记右键位置定位推文，并对 GIF 播放器上的右键截住事件让浏览器菜单弹出                   | ✅ 2026-11-12 已按不成立处理                                                                                    |
+| R5  | 插件重新加载或更新后，已打开的 X 页面里旧 content script 会自行停止                                                                                 | 不成立：Chrome 不替换也不停止旧脚本，它继续响应 DOM 变动，但 `chrome.i18n` / `chrome.runtime` 已不可用，调用即报错。扫描、点击、右键入口先查 `ctx.isInvalid`，失效即触发清理、移除旧按钮；e2e 用 `chrome.runtime.reload()` 回归 | ✅ 2026-11-12 已修复（v0.2.1）                                                                                  |
+| R5  | gifenc + 有序抖动的画质够用                                                                                                                         | 进入 M3 接入 gifski（AGPL，自用无碍）                                                                                                                                                                                           | ✅ 2026-11-12：179 帧 480×480 PSNR 36.96dB / 1.64MB，ffmpeg 有序抖动 37.11dB / 2.11MB，误差扩散 42.5dB / 4.51MB |
+| R6  | X 的 `data-testid="tweet"` 保持不变                                                                                                                 | 改 `TWEET_SELECTOR`；右键菜单仍可兜底                                                                                                                                                                                           | 持续                                                                                                            |
+| R7  | `chrome.downloads.download` 传入的 `filename` 会生效                                                                                                | 已发生：其他扩展监听 `onDeterminingFilename` 时被忽略，存成 UUID；已改为自己监听并认领自己的下载（多扩展冲突时以最后安装的为准）                                                                                                | ✅ 2026-11-12 修复并实测                                                                                        |
+| R8  | 页面里被 X 移除的推文 DOM 能被回收：`createShadowRootUi` 把每个 ui 的 remove 闭包挂在失效信号上且不注销（WXT 0.21.5 源码），按钮移除后仍被 ctx 持有 | 按钮传给它的 anchor 与回调经可清空的持有对象，移除时清空，闭包只能到达已脱离文档的空宿主；回收效果靠堆快照验证，Chrome 里 popover 被移出文档时不派发 toggle，预设菜单另提供 `dispose()`                                         | 待用户手动验收（堆快照无 Detached article）                                                                     |
+| R9  | 大图弹窗渲染了推文的全部 GIF，右键单个 GIF 的序号才与推文里的位置一致                                                                               | 弹窗只渲染部分媒体时，`gifsAt` 算出的序号可能偏，文件名 `_N` 与推文里的位置不符；改 `adapters/x.ts` 的编号来源                                                                                                                  | 未验证                                                                                                          |
+| R10 | background 的下载结算、补查、取消、SW 重启恢复靠 e2e 正常路径间接覆盖                                                                               | 异常路径（中断、重启期间结束、取消）没有自动化测试，回归只能手动发现；见 ROADMAP Q2-8                                                                                                                                           | 待补测试                                                                                                        |
 
 ## 9. 测试与验收
 
-**单元测试（Vitest，`pnpm test`）**：帧延迟、文件名模板与清洗（保留名、方向控制符、字节截断、未知变量）、媒体地址解析（已有）；抖动、抽帧、目标体积降级参数与完成提示、设置迁移（随功能补）。DOM 识别逻辑（`tweetTarget`、`modalTarget`）用 happy-dom 跑单测，测试片段按实测 DOM 裁剪（M1-1 起）。
+**单元测试（Vitest，`pnpm test`）**：帧延迟、文件名模板与清洗（保留名、方向控制符、字节截断、未知变量）、媒体地址解析（已有）；抖动、抽帧、目标体积降级参数与完成提示、设置迁移（随功能补）。DOM 识别逻辑（`tweetTarget`、`modalTarget`）用 happy-dom 跑单测，测试片段按实测 DOM 裁剪（M1-1 起）。按钮登记表（`ui/registry.ts`）、按钮（`ui/button.ts`）、文件名序号（`ordinalOf`）、下载中断错误码（`saveErrorOf`）、「保存中」状态（`ui/state.ts`）有单测；background 的下载结算与重启恢复暂无（见风险 R10）。
 
 **端到端测试（Playwright，`pnpm test:e2e`，CI 独立 job）**：加载构建产物，在样本推文页上走完整链路（content script → background → offscreen → Worker → `chrome.downloads`），覆盖左键默认预设下载与文件名、右键预设菜单选「表情包」（尺寸与体积上限）、按钮注入失效时的右键菜单兜底与提示条。按 `en-US`、`zh-CN` 两个 project 各跑一遍（`--lang`），断言里的文案从扩展自己的 `chrome.i18n.getMessage` 取；只有 Linux（CI）认 `--lang`，CI 上还断言语言确实切换了，macOS 本机两遍都跟随系统语言。不访问真实网络：页面由 Playwright `route` 提供；Worker 的视频请求 `route` 拦不到，改用本地 HTTPS 服务（openssl 临时自签证书）+ `--host-resolver-rules`；Playwright 接管下载会绕过 `onDeterminingFilename`，测试在临时浏览器配置里设默认下载目录并恢复 Chrome 默认下载行为。细节见 `e2e/README.md`。X 真实 DOM 的变化仍靠手动验收。
 
@@ -308,6 +317,9 @@ Settings = { defaultPresetId, presets: Preset[], filenameTemplate, subfolder }
 - 输出 GIF 用 `ffprobe` 对比：帧数、总时长与原 MP4 一致（误差 ≤ 0.05s）
 - 断网时显示失败并能重试；连点 3 条推文时正确排队；转换中点击能取消
 - 样本：`https://video.twimg.com/tweet_video/HWz0LgxbUAEtAWN.mp4`
+- 停用再启用扩展后，浏览器右键菜单「保存为 GIF」仍在（v0.2.2）
+- 开启「下载前询问保存位置」，转换完成后在对话框点取消：按钮显示失败（已取消），再点可重试（v0.2.2）
+- DevTools 堆快照：在时间线滚动经过若干 GIF 推文后，没有 Detached article（v0.2.2）
 
 **回滚**：在 `chrome://extensions` 停用或移除即可；不涉及服务端和数据迁移。设置带版本号，降级时忽略不认识的字段。
 
@@ -377,3 +389,10 @@ Settings = { defaultPresetId, presets: Preset[], filenameTemplate, subfolder }
 | 2026-11-12 | 界面语言跟随浏览器（`@wxt-dev/i18n`），默认英文，只做中英两种                         | 插件内切换语言：`chrome.i18n` 不支持，要自写加载器并多一个设置项；更多语言：翻译质量无人把关，有需求再加            |
 | 2026-11-12 | 失败原因以错误码传递，到 content 再翻译                                               | 出错处直接生成文案：Worker 与 offscreen 里没有 `chrome.i18n`                                                        |
 | 2026-11-12 | 内置预设名按 id 翻译，存储里的名字只作占位                                            | 迁移存储里的名字：换浏览器语言后又对不上                                                                            |
+| 2026-12-20 | 下载以 `downloads.onChanged` 的 complete 为准才报「已保存」，转换完先报「保存中」     | `download()` 返回 ID 就报完成：「另存为」里点取消或写盘中断时按钮仍是 ✓                                             |
+| 2026-12-20 | 「保存中」任务看门狗超时放宽到 10 分钟，保存中再点 = 取消下载                         | 完全不计超时：对话框一直不关或事件丢失时按钮永远停在保存中                                                          |
+| 2026-12-20 | 未结束的下载存进 `storage.session`，SW 重启后查一次状态补结算                         | 只靠内存里的映射：SW 被回收期间结束的下载收不到事件，按钮停在保存中、blob 不回收                                    |
+| 2026-12-20 | `job:start` 带 `numbering`，任务里记住序号，重试沿用；不合法时按顺序编号              | 重试时按本次请求的列表重新编号：只重试失败项会丢掉或错位 `_N`                                                       |
+| 2026-12-20 | 继续用 `createShadowRootUi`，传给它的 anchor 与回调经可清空的持有对象，移除时清空     | 自己建 shadow 宿主：改动大；放任不管：WXT 不注销失效信号上的 remove 闭包，按钮移除后仍连着推文 DOM                  |
+| 2026-12-20 | 按钮登记表每轮扫描清理已脱离文档的按钮，「有没有按钮」只看存活的；预设菜单加 dispose  | 依赖 popover 的 toggle 事件清理：元素被移出文档时只自动隐藏、不派发 toggle                                          |
+| 2026-12-20 | 浏览器右键菜单每次 SW 启动都幂等创建（重复 id 时改为 update）                         | 只在 `onInstalled` 创建：停用再启用扩展后菜单项可能丢失而该事件不触发                                               |

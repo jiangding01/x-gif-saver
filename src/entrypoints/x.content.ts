@@ -8,6 +8,7 @@
 //
 // 状态（ROADMAP M1-5）：任务按推文 ID 存，同一推文在时间线和弹窗里的两个按钮显示同一状态，
 // 按钮被 X 重挂后也能恢复。一次点击 = 一个请求（requestId），background 回传的消息按 requestId 路由。
+// 按钮按推文 ID 登记（ui/registry.ts）；X 虚拟滚动摘掉的推文，其按钮在每轮扫描时清理。
 
 import { i18n } from '#i18n';
 import { browser, type ContentScriptContext, defineContentScript } from '#imports';
@@ -22,7 +23,13 @@ import {
   tweetTarget,
 } from '../adapters/x';
 import type { JobError } from '../core/errors';
-import { isContentCommand, isToContent, type ToBackground, type ToContent } from '../core/messages';
+import {
+  isContentCommand,
+  isToContent,
+  type Numbering,
+  type ToBackground,
+  type ToContent,
+} from '../core/messages';
 import { describePreset, presetName } from '../core/presets';
 import { resolvePreset, settingsItem } from '../core/settings';
 import type { GifSource } from '../core/types';
@@ -32,12 +39,15 @@ import {
   renderButton,
   type SaveButton,
 } from '../ui/button';
+import { createButtonRegistry } from '../ui/registry';
 import {
   applyMessage,
   createTask,
   failedSources,
+  isAwaitingSave,
   isRunning,
   isSettled,
+  numberingFor,
   type PickedPreset,
   type Task,
   viewOf,
@@ -53,6 +63,8 @@ const CLICK_DEBOUNCE_MS = 500;
 const DONE_DISPLAY_MS = 3000;
 /** 转换中超过这么久收不到任何消息，判超时（SW 被回收等情况的兜底）；排队中的任务不计时 */
 const STALL_TIMEOUT_MS = 120_000;
+/** 转换完、等下载落盘时的超时：「另存为」对话框可能开很久，放宽到 10 分钟 */
+const SAVE_TIMEOUT_MS = 600_000;
 const WATCHDOG_INTERVAL_MS = 5000;
 
 const keyOf = (target: GifTarget): string =>
@@ -72,7 +84,7 @@ export default defineContentScript({
   runAt: 'document_idle',
   main(ctx: ContentScriptContext) {
     const mounted = new WeakMap<Element, Mounted>();
-    const buttonsByTweet = new Map<string, Set<SaveButton>>();
+    const buttons = createButtonRegistry<SaveButton>();
     const tasks = new Map<string, TaskEntry>();
     const tweetByRequest = new Map<string, string>();
     const lastClickAt = new Map<string, number>();
@@ -124,14 +136,10 @@ export default defineContentScript({
     /** 刷新该推文的所有按钮（时间线、弹窗可能各有一个），顺手清掉已被 X 移除的 */
     const refresh = (tweetId: string) => {
       refreshToast(tweetId);
-      const buttons = buttonsByTweet.get(tweetId);
-      if (!buttons) return;
+      const live = buttons.live(tweetId);
+      if (live.length === 0) return;
       const view = currentView(tweetId);
-      for (const ui of buttons) {
-        if (ui.shadowHost.isConnected) renderButton(ui, view);
-        else buttons.delete(ui);
-      }
-      if (buttons.size === 0) buttonsByTweet.delete(tweetId);
+      for (const ui of live) renderButton(ui, view);
     };
 
     const clearTask = (tweetId: string) => {
@@ -167,11 +175,20 @@ export default defineContentScript({
       refresh(tweetId);
     };
 
-    /** @param preset 右键菜单选的非默认预设；不传则由 background 用默认预设 */
-    const start = async (tweetId: string, sources: GifSource[], preset?: PickedPreset) => {
+    /**
+     * @param preset 右键菜单选的非默认预设；不传则由 background 用默认预设
+     * @param numbering sources 在推文里的序号（失败重试、右键只存其中一个时）；不传则按顺序 1..n
+     */
+    const start = async (
+      tweetId: string,
+      sources: GifSource[],
+      preset?: PickedPreset,
+      numbering?: Numbering,
+    ) => {
       clearTask(tweetId);
       const requestId = crypto.randomUUID();
-      tasks.set(tweetId, { task: createTask(requestId, sources, preset), lastEventAt: Date.now() });
+      const task = createTask(requestId, sources, preset, numbering);
+      tasks.set(tweetId, { task, lastEventAt: Date.now() });
       tweetByRequest.set(requestId, tweetId);
       // 点击后立即显示排队转圈，不等 background 回应
       refresh(tweetId);
@@ -181,6 +198,7 @@ export default defineContentScript({
         requestId,
         sources,
         ...(preset ? { presetId: preset.id } : {}),
+        numbering: numberingFor(task, sources),
       });
       if (!ok) failLocally(tweetId, { code: 'extensionUpdated' });
     };
@@ -217,14 +235,14 @@ export default defineContentScript({
         case 'progress':
           cancel(tweetId);
           return;
-        case 'error':
-          // 重试只重跑失败项，沿用上次的预设
-          void start(
-            tweetId,
-            entry ? failedSources(entry.task) : target.sources,
-            entry?.task.preset,
-          );
+        case 'error': {
+          // 失败态一定有任务（没有任务时是空闲），这里只为收窄类型
+          if (!entry) return;
+          // 重试只重跑失败项，沿用上次的预设与序号（文件名的 _N 不变）
+          const failed = failedSources(entry.task);
+          void start(tweetId, failed, entry.task.preset, numberingFor(entry.task, failed));
           return;
+        }
       }
     };
 
@@ -265,11 +283,16 @@ export default defineContentScript({
                   lastClickAt.set(tweetId, Date.now());
                   const preset = settings.presets.find((p) => p.id === id);
                   const picked = preset && preset.id !== fallback.id ? preset : undefined;
-                  void start(
-                    tweetId,
-                    state === 'error' && entry ? failedSources(entry.task) : now.sources,
-                    picked ? { id: picked.id, name: presetName(picked) } : undefined,
-                  );
+                  const pickedPreset = picked
+                    ? { id: picked.id, name: presetName(picked) }
+                    : undefined;
+                  if (state === 'error' && entry) {
+                    // 重试只重跑失败项，序号沿用上次的
+                    const failed = failedSources(entry.task);
+                    void start(tweetId, failed, pickedPreset, numberingFor(entry.task, failed));
+                  } else {
+                    void start(tweetId, now.sources, pickedPreset);
+                  }
                 },
                 onManage: () => void send({ target: 'background', type: 'options:open' }),
               },
@@ -288,7 +311,10 @@ export default defineContentScript({
     const saveFromContextMenu = (srcUrl?: string) => {
       const fresh =
         lastContext && Date.now() - lastContext.at < CONTEXT_TTL_MS ? lastContext : null;
-      let sources = fresh?.el.isConnected ? gifsAt(fresh.el, location.pathname) : null;
+      const found = fresh?.el.isConnected ? gifsAt(fresh.el, location.pathname) : null;
+      let sources = found?.sources ?? null;
+      // 只存推文多个 GIF 中的一个时，文件名序号与按钮存全部时一致；srcUrl 回退时不知道序号
+      const numbering = found?.numbering;
       if (!sources && srcUrl) {
         const mediaId = gifMediaIdFrom(srcUrl, null);
         if (mediaId) sources = [{ mediaId, mp4Url: mp4UrlFor(mediaId), author: '', tweetId: '' }];
@@ -302,12 +328,12 @@ export default defineContentScript({
       const key = first.tweetId || first.mediaId;
       const kind = viewOf(tasks.get(key)?.task ?? null).kind;
       if (kind === 'queued' || kind === 'progress') {
-        if (!buttonsByTweet.get(key)?.size) toast.show(i18n.t('toast.busy'), 'info', TOAST_DONE_MS);
+        if (!buttons.hasLive(key)) toast.show(i18n.t('toast.busy'), 'info', TOAST_DONE_MS);
         return;
       }
       lastClickAt.set(key, Date.now());
-      toastKey = buttonsByTweet.get(key)?.size ? null : key;
-      void start(key, sources);
+      toastKey = buttons.hasLive(key) ? null : key;
+      void start(key, sources, undefined, numbering);
     };
 
     const onJobMessage = (msg: unknown) => {
@@ -339,10 +365,19 @@ export default defineContentScript({
     ctx.setInterval(() => {
       const now = Date.now();
       for (const [tweetId, entry] of tasks) {
-        if (!isRunning(entry.task) || now - entry.lastEventAt < STALL_TIMEOUT_MS) continue;
+        if (!isRunning(entry.task)) continue;
+        // 等下载落盘（可能开着「另存为」对话框）时放宽超时，但不无限等
+        const limit = isAwaitingSave(entry.task) ? SAVE_TIMEOUT_MS : STALL_TIMEOUT_MS;
+        if (now - entry.lastEventAt < limit) continue;
         void send({ target: 'background', type: 'job:cancel', requestId: entry.task.requestId });
         failLocally(tweetId, { code: 'timeout' });
       }
+      // 防双击的时间戳过了防抖窗口就没用了，及时清掉，免得滚过的推文越积越多
+      for (const [tweetId, at] of lastClickAt) {
+        if (now - at >= CLICK_DEBOUNCE_MS) lastClickAt.delete(tweetId);
+      }
+      // 过期的右键位置不再用到；它强引用页面元素，留着会让被 X 摘掉的那条推文回收不了
+      if (lastContext && now - lastContext.at >= CONTEXT_TTL_MS) lastContext = null;
     }, WATCHDOG_INTERVAL_MS);
 
     // ---------- 挂载 ----------
@@ -358,9 +393,7 @@ export default defineContentScript({
         currentView(tweetId),
       )
         .then((button) => {
-          const set = buttonsByTweet.get(tweetId) ?? new Set<SaveButton>();
-          set.add(button);
-          buttonsByTweet.set(tweetId, set);
+          buttons.add(tweetId, button);
           // 挂载是异步的，期间状态可能已变化
           renderButton(button, currentView(tweetId));
           return button;
@@ -384,18 +417,27 @@ export default defineContentScript({
           if (mounted.get(target.container) !== prev) return;
           if (ui && isAlive(ui, target.actionBar)) return;
           mounted.delete(target.container);
-          ui?.remove();
+          if (ui) {
+            buttons.drop(ui);
+            ui.remove();
+          }
           scheduleScan();
         });
         return;
       }
       // 推文换了（节点复用）或操作栏换了：先占位新挂载，再回收旧的
-      void prev.ui.then((ui) => ui?.remove());
+      void prev.ui.then((ui) => {
+        if (!ui) return;
+        buttons.drop(ui);
+        ui.remove();
+      });
       mount(target);
     };
 
     const scan = () => {
       for (const target of findTargets()) sync(target);
+      // 被 X 虚拟滚动摘掉的推文不会再出现在 findTargets 里，它们的按钮在这里清理
+      buttons.prune();
     };
 
     let scheduled = false;

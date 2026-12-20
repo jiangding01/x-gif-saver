@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_SETTINGS } from './defaults';
 import {
   hasReplacedChars,
+  ordinalOf,
   renderFilename,
   sanitizeSegment,
   updateFilename,
@@ -135,5 +136,39 @@ describe('updateFilename', () => {
     expect(next.subfolder).toBe('GIF');
     expect(next.filenameTemplate).toBe(DEFAULT_SETTINGS.filenameTemplate);
     expect(next.presets).toBe(DEFAULT_SETTINGS.presets);
+  });
+});
+
+describe('ordinalOf', () => {
+  it('不带 numbering：按顺序从 1 编号，总数为本次个数', () => {
+    expect(ordinalOf(undefined, 0, 2)).toEqual({ index: 1, total: 2 });
+    expect(ordinalOf(undefined, 1, 2)).toEqual({ index: 2, total: 2 });
+  });
+
+  it('带合法 numbering：用推文里的序号（失败重试只带第 2、3 个）', () => {
+    const numbering = { total: 3, indexes: [2, 3] };
+    expect(ordinalOf(numbering, 0, 2)).toEqual({ index: 2, total: 3 });
+    expect(ordinalOf(numbering, 1, 2)).toEqual({ index: 3, total: 3 });
+    // 与 renderFilename 配合：只存一个也带 _N
+    const { index, total } = ordinalOf({ total: 3, indexes: [2] }, 0, 1);
+    expect(renderFilename('{author}', '', src, index, total, now)).toBe('jiangding01_2.gif');
+  });
+
+  it('numbering 不合法：退回按顺序编号', () => {
+    const bad = [
+      { total: 0, indexes: [1] },
+      { total: 1.5, indexes: [1] },
+      { total: 3, indexes: [1, 2] },
+      { total: 3, indexes: [4] },
+      { total: 3, indexes: [0] },
+      { total: 3, indexes: [1.5] },
+      { total: 3, indexes: 'x' as unknown as number[] },
+    ];
+    for (const numbering of bad) {
+      expect(ordinalOf(numbering, 0, 1), JSON.stringify(numbering)).toEqual({
+        index: 1,
+        total: 1,
+      });
+    }
   });
 });
