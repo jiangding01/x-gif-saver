@@ -10,6 +10,7 @@ import {
   mp4UrlFor,
   normalizeSource,
   parseStatusHref,
+  targetOf,
   tweetTarget,
 } from './x';
 
@@ -193,6 +194,43 @@ describe('modalTarget', () => {
   it('没有弹窗：返回 null', () => {
     mount(tweet(gifVideo('AAA')));
     expect(modalTarget(document, '/alice/status/111')).toBeNull();
+  });
+});
+
+describe('targetOf（Q3-5 点击时只识别这一个容器）', () => {
+  const modal = (media: string) =>
+    `<div role="group"><div role="dialog" aria-modal="true">
+      <div data-testid="swipe-to-dismiss">${media}</div>
+      ${actionBar}
+      <article data-testid="tweet">${statusTime('/bob/status/222')}${actionBar}</article>
+    </div></div>`;
+
+  it('推文容器：与 tweetTarget 相同', () => {
+    const article = mount(tweet(gifVideo('AAA')));
+    expect(targetOf(article, document, '/home')).toEqual(tweetTarget(article));
+    expect(targetOf(article, document, '/home')?.sources[0]?.mediaId).toBe('AAA');
+  });
+
+  it('推文已被虚拟滚动摘掉：返回 null', () => {
+    const article = mount(tweet(gifVideo('AAA')));
+    article.remove();
+    expect(targetOf(article, document, '/home')).toBeNull();
+  });
+
+  it('弹窗容器：当前弹窗就是它时返回弹窗目标', () => {
+    mount(modal(gifVideo('MMM')));
+    const dialog = document.querySelector('[role="dialog"]');
+    if (!dialog) throw new Error('no dialog');
+    expect(targetOf(dialog, document, '/bob/status/222/video/1')?.sources[0]?.mediaId).toBe('MMM');
+  });
+
+  it('弹窗已换成别的、或地址栏已不是推文：返回 null', () => {
+    mount(modal(gifVideo('MMM')));
+    const old = document.querySelector('[role="dialog"]');
+    if (!old) throw new Error('no dialog');
+    expect(targetOf(old, document, '/i/chat')).toBeNull();
+    mount(modal(gifVideo('NNN')));
+    expect(targetOf(old, document, '/bob/status/222/video/1')).toBeNull();
   });
 });
 

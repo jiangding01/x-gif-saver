@@ -63,6 +63,7 @@
 
 ### 工程
 
+- 点击保存按钮、打开右键预设菜单、在菜单里选预设时，只识别所在的推文或大图弹窗（`adapters/x.ts` 的 `targetOf`），不再扫描整个页面
 - 新增 `pnpm bench`（`scripts/bench/`）：在真实 Chromium 里跑转换流水线，输出耗时、体积、编码遍数与 PSNR；样本不入库，方法见 `docs/Q3-PLAN.md`
 
 ### 文档

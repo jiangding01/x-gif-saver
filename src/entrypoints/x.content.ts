@@ -20,6 +20,7 @@ import {
   modalTarget,
   mp4UrlFor,
   TWEET_SELECTOR,
+  targetOf,
   tweetTarget,
 } from '../adapters/x';
 import type { JobError } from '../core/errors';
@@ -218,7 +219,7 @@ export default defineContentScript({
       // 读 ctx.isInvalid 会让 WXT 触发下面 onInvalidated 的清理，旧按钮随之移除
       if (ctx.isInvalid) return;
       // 点击时重新识别一次，拿到最新的 GIF 列表（懒加载可能刚补上 src）
-      const target = findTargets().find((t) => t.container === container);
+      const target = targetOf(container, document, location.pathname);
       if (!target) return;
       const tweetId = tweetIdOf(target);
       const now = Date.now();
@@ -255,7 +256,7 @@ export default defineContentScript({
       (button, menu, viaKeyboard) => {
         // 已失效时不拦截，浏览器原生菜单照常出现
         if (ctx.isInvalid) return false;
-        const target = findTargets().find((t) => t.container === container);
+        const target = targetOf(container, document, location.pathname);
         if (!target) return false;
         const tweetId = tweetIdOf(target);
         const kind = viewOf(tasks.get(tweetId)?.task ?? null).kind;
@@ -275,7 +276,7 @@ export default defineContentScript({
                 onPick: (id) => {
                   if (ctx.isInvalid) return;
                   // 选完再识别一次：菜单打开期间状态或 GIF 列表可能已变化
-                  const now = findTargets().find((t) => t.container === container);
+                  const now = targetOf(container, document, location.pathname);
                   if (!now) return;
                   const entry = tasks.get(tweetId);
                   const state = viewOf(entry?.task ?? null).kind;
