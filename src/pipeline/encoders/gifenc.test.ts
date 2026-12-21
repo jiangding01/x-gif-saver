@@ -144,7 +144,7 @@ const inputOf = (delays: number[], mode: 'rotate' | 'one' = 'rotate'): EncodeInp
   frameCount: delays.length,
   frames: async function* (): AsyncGenerator<FrameRGBA> {
     for (const [f, delayCs] of delays.entries()) {
-      yield { data: frameData(f, mode), width: W, height: H, delayCs };
+      yield { data: frameData(f, mode), width: W, height: H, delayCs, index: f };
     }
   },
 });
@@ -203,7 +203,9 @@ describe('gifencEncoder', () => {
       height: GH,
       frameCount: 2,
       frames: async function* () {
-        for (const f of [0, 1]) yield { data: gradient(f), width: GW, height: GH, delayCs: 10 };
+        for (const f of [0, 1]) {
+          yield { data: gradient(f), width: GW, height: GH, delayCs: 10, index: f };
+        }
       },
     };
     const { bytes, colors } = await gifencEncoder.encode(input, options('none'));
@@ -251,6 +253,34 @@ describe('gifencEncoder', () => {
     await expect(
       gifencEncoder.encode(inputOf([5, 5]), options('bayer', abort.signal)),
     ).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it('第一遍只向产出方要抽中的帧，第二遍要全部帧（Q3-1）', async () => {
+    const calls: (number[] | undefined)[] = [];
+    const base = inputOf(Array.from({ length: 30 }, () => 5));
+    const input: EncodeInput = {
+      ...base,
+      frames: (only) => {
+        calls.push(only ? [...only] : undefined);
+        return base.frames(only);
+      },
+    };
+    await gifencEncoder.encode(input, options('bayer'));
+    expect(calls).toEqual([[...sampleIndices(30)], undefined]);
+  });
+
+  it('产出方忽略 only、照常给出全部帧时，结果与支持 only 时相同', async () => {
+    const delays = Array.from({ length: 30 }, () => 5);
+    const all = inputOf(delays);
+    const honoring: EncodeInput = {
+      ...all,
+      frames: async function* (only) {
+        for await (const f of all.frames()) if (!only || only.has(f.index)) yield f;
+      },
+    };
+    const a = await gifencEncoder.encode(all, options('bayer'));
+    const b = await gifencEncoder.encode(honoring, options('bayer'));
+    expect(b.bytes).toEqual(a.bytes);
   });
 
   it('frames() 产出的帧数与 frameCount 不符时报错', async () => {

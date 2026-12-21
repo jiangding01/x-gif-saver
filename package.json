@@ -12,6 +12,7 @@
     "compile": "wxt prepare && tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "pnpm build && playwright test",
+    "bench": "node scripts/bench/run.mjs",
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
     "check": "pnpm compile && pnpm lint && pnpm test",

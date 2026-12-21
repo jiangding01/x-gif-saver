@@ -64,18 +64,22 @@ export const gifencEncoder: Encoder = {
     const { width, height, frameCount } = input;
     if (frameCount <= 0) throw new Error('no frames to encode');
 
-    // 第一遍：只保留被抽中的帧（getImageData 返回独占 buffer，quantize 需要），其余用完即弃
+    // 第一遍：只要被抽中的帧（Q3-1：产出方据此跳过其余帧的画布读回；不支持时这里按 index 过滤）。
+    // getImageData 返回独占 buffer，可直接留给 quantize
     const wanted = sampleIndices(frameCount);
     const sampled: FrameRGBA['data'][] = [];
-    let i = 0;
-    for await (const frame of input.frames()) {
+    for await (const frame of input.frames(wanted)) {
       signal.throwIfAborted();
-      if (wanted.has(i)) sampled.push(frame.data);
-      i++;
-      onProgress((i / frameCount) * FIRST_PASS_SHARE);
+      if (!wanted.has(frame.index)) continue;
+      sampled.push(frame.data);
+      // 抽样均匀分布，按序号报进度，进度条不会停住再跳
+      onProgress(((frame.index + 1) / frameCount) * FIRST_PASS_SHARE);
     }
-    if (i !== frameCount)
-      throw new Error(`decoded frame count mismatch: expected ${frameCount}, got ${i}`);
+    if (sampled.length !== wanted.size) {
+      throw new Error(
+        `sampled frame count mismatch: expected ${wanted.size}, got ${sampled.length}`,
+      );
+    }
 
     const pixels = width * height * 4;
     const joined = new Uint8ClampedArray(pixels * sampled.length);

@@ -176,12 +176,12 @@ content script 另有两条只发给 background 的消息：按钮右键菜单�
 
 ### 4.2 扩展点
 
-| 扩展       | 做法                                                                                                  |
-| ---------- | ----------------------------------------------------------------------------------------------------- |
-| 新站点     | 新建 `adapters/<site>.ts`，返回 `GifTarget`（容器 + 操作栏 + GIF 列表），新增对应 content script      |
-| 新编码器   | `core/types.ts` 的 `EncoderId` 加 ID → `pipeline/encoders/<id>.ts` 导出 `Encoder` → 注册到 `ENCODERS` |
-| 新输出格式 | `Encoder` 已带 `mime` / `ext` 字段，文件名渲染改用 `ext` 即可                                         |
-| 新设置项   | 改 `Settings` 类型 → `settingsItem` 的 `version` +1 并写 `migrations`，不得原地改字段含义             |
+| 扩展       | 做法                                                                                                                                                                                                                                                 |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 新站点     | 新建 `adapters/<site>.ts`，返回 `GifTarget`（容器 + 操作栏 + GIF 列表），新增对应 content script                                                                                                                                                     |
+| 新编码器   | `core/types.ts` 的 `EncoderId` 加 ID → `pipeline/encoders/<id>.ts` 导出 `Encoder` → 注册到 `ENCODERS`。帧序列 `frames(only?)` 每次调用从头解码，`only` 只要指定序号的帧（其余帧不上画布），产出方可以不支持，编码器按帧的 `index` 自行过滤（v0.2.4） |
+| 新输出格式 | `Encoder` 已带 `mime` / `ext` 字段，文件名渲染改用 `ext` 即可                                                                                                                                                                                        |
+| 新设置项   | 改 `Settings` 类型 → `settingsItem` 的 `version` +1 并写 `migrations`，不得原地改字段含义                                                                                                                                                            |
 
 ## 5. 转换流水线（pipeline/run.ts）
 

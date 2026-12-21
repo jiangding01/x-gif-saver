@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fitSize, planFrames } from './transform';
+import { fitSize, planFrames, selectFrames } from './transform';
 
 describe('fitSize', () => {
   it('maxSide 为 null 或不超过上限时保持原尺寸（含奇数）', () => {
@@ -95,5 +95,37 @@ describe('planFrames', () => {
     const plan = planFrames(ts, 900_000, null);
     expect(plan.size).toBe(8);
     expect(sumOf(plan)).toBe(90);
+  });
+});
+
+describe('selectFrames', () => {
+  // 时间戳 → 延迟，按显示顺序插入（与 planFrames 的产物一致）
+  const plan = new Map([
+    [0, 7],
+    [66_667, 6],
+    [133_333, 7],
+    [200_000, 7],
+  ]);
+
+  it('不给 only 时保留计划内的全部帧，序号按显示顺序', () => {
+    const { keep, indexOf } = selectFrames(plan);
+    expect([0, 66_667, 133_333, 200_000].map(keep)).toEqual([true, true, true, true]);
+    expect(keep(100_000)).toBe(false);
+    expect([...indexOf.entries()]).toEqual([
+      [0, 0],
+      [66_667, 1],
+      [133_333, 2],
+      [200_000, 3],
+    ]);
+  });
+
+  it('给 only 时只保留这些序号对应的时间戳', () => {
+    const { keep, indexOf } = selectFrames(plan, new Set([0, 2]));
+    expect([0, 66_667, 133_333, 200_000].map(keep)).toEqual([true, false, true, false]);
+    expect(indexOf.get(133_333)).toBe(2);
+  });
+
+  it('序号越界时报错，不静默漏帧', () => {
+    expect(() => selectFrames(plan, new Set([4]))).toThrow('frame index out of range');
   });
 });

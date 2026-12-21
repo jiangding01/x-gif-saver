@@ -3,7 +3,7 @@ import { decodeFrames } from './decode';
 import { degradeSteps, type EncodeParams } from './degrade';
 import { demuxMp4, fetchMp4 } from './demux';
 import { ENCODERS, type EncodeInput, type FrameRGBA } from './encoders';
-import { fitSize, planFrames } from './transform';
+import { fitSize, planFrames, selectFrames } from './transform';
 
 export type RunResult = { bytes: Uint8Array; params: FinalParams };
 export type OnProgress = (stage: JobStage, ratio: number) => void;
@@ -59,8 +59,10 @@ export const runJob = async (
     ctx.imageSmoothingQuality = 'high';
 
     /** 每次调用从头解码一遍（编码器可两遍遍历）。共用一块画布，迭代器不可并发 */
-    async function* frames(): AsyncGenerator<FrameRGBA> {
-      for await (const frame of decodeFrames(video, signal, (ts) => plan.has(ts))) {
+    async function* frames(only?: ReadonlySet<number>): AsyncGenerator<FrameRGBA> {
+      // 只要部分帧时，其余帧在解码器输出回调里直接 close，不上画布（Q3-1）
+      const { keep, indexOf } = selectFrames(plan, only);
+      for await (const frame of decodeFrames(video, signal, keep)) {
         const timestampUs = frame.timestamp;
         let data: Uint8ClampedArray;
         try {
@@ -70,8 +72,11 @@ export const runJob = async (
           frame.close();
         }
         const delayCs = plan.get(timestampUs);
-        if (delayCs === undefined) throw new Error(`unplanned frame decoded: ${timestampUs}µs`);
-        yield { data, width, height, delayCs };
+        const index = indexOf.get(timestampUs);
+        if (delayCs === undefined || index === undefined) {
+          throw new Error(`unplanned frame decoded: ${timestampUs}µs`);
+        }
+        yield { data, width, height, delayCs, index };
       }
     }
 
