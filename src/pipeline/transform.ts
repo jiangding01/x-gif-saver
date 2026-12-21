@@ -78,3 +78,24 @@ export const planFrames = (
   }
   return plan;
 };
+
+/**
+ * 解码时保留哪些帧（Q3-1）：plan 按显示顺序插入，第 i 个键就是第 i 帧。
+ * only 给出时只保留这些序号的帧，其余帧在解码器输出回调里直接 close，不上画布、不读回像素
+ * @returns keep 判断时间戳是否保留；indexOf 时间戳 → 显示顺序的帧序号
+ */
+export const selectFrames = (
+  plan: ReadonlyMap<number, number>,
+  only?: ReadonlySet<number>,
+): { keep: (timestampUs: number) => boolean; indexOf: ReadonlyMap<number, number> } => {
+  const order = [...plan.keys()];
+  const indexOf = new Map(order.map((ts, i) => [ts, i]));
+  if (!only) return { keep: (ts) => plan.has(ts), indexOf };
+  const wanted = new Set<number>();
+  for (const i of only) {
+    const ts = order[i];
+    if (ts === undefined) throw new Error(`frame index out of range: ${i} of ${order.length}`);
+    wanted.add(ts);
+  }
+  return { keep: (ts) => wanted.has(ts), indexOf };
+};

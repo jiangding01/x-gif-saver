@@ -1,7 +1,7 @@
 {
   "name": "x-gif-saver",
   "description": "一键把 X（Twitter）上的 GIF 保存为真正的 .gif 文件",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "license": "MIT",
   "private": true,
   "type": "module",
@@ -12,6 +12,7 @@
     "compile": "wxt prepare && tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "pnpm build && playwright test",
+    "bench": "node scripts/bench/run.mjs",
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
     "check": "pnpm compile && pnpm lint && pnpm test",

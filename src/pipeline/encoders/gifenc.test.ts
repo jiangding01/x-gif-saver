@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { gifencEncoder, sampleIndices } from './gifenc';
+import {
+  diffFrame,
+  gifencEncoder,
+  initDiffState,
+  SAMPLE_FRAMES,
+  sampleIndices,
+  samplePixels,
+  sampleStride,
+} from './gifenc';
 import type { EncodeInput, FrameRGBA } from './index';
 
 type ParsedGif = {
@@ -144,7 +152,7 @@ const inputOf = (delays: number[], mode: 'rotate' | 'one' = 'rotate'): EncodeInp
   frameCount: delays.length,
   frames: async function* (): AsyncGenerator<FrameRGBA> {
     for (const [f, delayCs] of delays.entries()) {
-      yield { data: frameData(f, mode), width: W, height: H, delayCs };
+      yield { data: frameData(f, mode), width: W, height: H, delayCs, index: f };
     }
   },
 });
@@ -203,7 +211,9 @@ describe('gifencEncoder', () => {
       height: GH,
       frameCount: 2,
       frames: async function* () {
-        for (const f of [0, 1]) yield { data: gradient(f), width: GW, height: GH, delayCs: 10 };
+        for (const f of [0, 1]) {
+          yield { data: gradient(f), width: GW, height: GH, delayCs: 10, index: f };
+        }
       },
     };
     const { bytes, colors } = await gifencEncoder.encode(input, options('none'));
@@ -253,6 +263,34 @@ describe('gifencEncoder', () => {
     ).rejects.toMatchObject({ name: 'AbortError' });
   });
 
+  it('第一遍只向产出方要抽中的帧，第二遍要全部帧（Q3-1）', async () => {
+    const calls: (number[] | undefined)[] = [];
+    const base = inputOf(Array.from({ length: 30 }, () => 5));
+    const input: EncodeInput = {
+      ...base,
+      frames: (only) => {
+        calls.push(only ? [...only] : undefined);
+        return base.frames(only);
+      },
+    };
+    await gifencEncoder.encode(input, options('bayer'));
+    expect(calls).toEqual([[...sampleIndices(30)], undefined]);
+  });
+
+  it('产出方忽略 only、照常给出全部帧时，结果与支持 only 时相同', async () => {
+    const delays = Array.from({ length: 30 }, () => 5);
+    const all = inputOf(delays);
+    const honoring: EncodeInput = {
+      ...all,
+      frames: async function* (only) {
+        for await (const f of all.frames()) if (!only || only.has(f.index)) yield f;
+      },
+    };
+    const a = await gifencEncoder.encode(all, options('bayer'));
+    const b = await gifencEncoder.encode(honoring, options('bayer'));
+    expect(b.bytes).toEqual(a.bytes);
+  });
+
   it('frames() 产出的帧数与 frameCount 不符时报错', async () => {
     const input = { ...inputOf([5, 5]), frameCount: 3 };
     await expect(gifencEncoder.encode(input, options('bayer'))).rejects.toThrow(
@@ -262,16 +300,148 @@ describe('gifencEncoder', () => {
 });
 
 describe('sampleIndices', () => {
-  it('帧数不超过 10 时全取；只有 1 帧时取第 0 帧（不除零）', () => {
+  it('帧数不超过上限时全取；只有 1 帧时取第 0 帧（不除零）', () => {
     expect([...sampleIndices(0)]).toEqual([]);
     expect([...sampleIndices(1)]).toEqual([0]);
     expect([...sampleIndices(5)]).toEqual([0, 1, 2, 3, 4]);
   });
 
-  it('帧数多时均匀抽 10 帧，包含首尾', () => {
+  it('帧数多时均匀抽 SAMPLE_FRAMES 帧，包含首尾', () => {
     const picked = [...sampleIndices(179)];
-    expect(picked).toHaveLength(10);
+    expect(picked).toHaveLength(SAMPLE_FRAMES);
     expect(picked[0]).toBe(0);
     expect(picked.at(-1)).toBe(178);
+  });
+});
+
+describe('sampleStride / samplePixels（Q3-3）', () => {
+  it('抽样帧数不超过 10 时整帧取，之后按比例加大步长，最多 3', () => {
+    expect([1, 10, 11, 20, 21, 30, 100].map(sampleStride)).toEqual([1, 1, 2, 2, 3, 3, 3]);
+  });
+
+  /** 每个像素的 R 记 x、G 记 y，便于反查采样到了哪些位置 */
+  const coords = (w: number, h: number) => {
+    const data = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) data.set([x, y, 0, 255], (y * w + x) * 4);
+    }
+    return data;
+  };
+  const picked = (out: Uint8ClampedArray) =>
+    Array.from({ length: out.length / 4 }, (_, i) => [out[i * 4], out[i * 4 + 1]] as const);
+
+  it('步长 1 时原样返回整帧', () => {
+    const data = coords(5, 4);
+    expect(samplePixels(data, 5, 4, 7, 1)).toBe(data);
+  });
+
+  it('只取 (x + y + phase) % stride === 0 的像素，每行每列都有采样点', () => {
+    // 宽 6 能被 3 整除：按行连续取步长 3 会只落在固定几列，对角错开则不会
+    for (const [w, h, stride, phase] of [
+      [6, 6, 3, 0],
+      [6, 5, 3, 4],
+      [7, 3, 2, 1],
+    ] as const) {
+      const out = picked(samplePixels(coords(w, h), w, h, phase, stride));
+      expect(out.every(([x, y]) => ((x as number) + (y as number) + phase) % stride === 0)).toBe(
+        true,
+      );
+      const expected = [];
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) if ((x + y + phase) % stride === 0) expected.push([x, y]);
+      }
+      expect(out).toEqual(expected);
+      expect(new Set(out.map(([x]) => x)).size).toBe(w);
+      expect(new Set(out.map(([, y]) => y)).size).toBe(h);
+    }
+  });
+
+  it('相邻帧的采样位置错开', () => {
+    const a = picked(samplePixels(coords(6, 6), 6, 6, 0, 3));
+    const b = picked(samplePixels(coords(6, 6), 6, 6, 1, 3));
+    const key = ([x, y]: readonly [number | undefined, number | undefined]) => `${x},${y}`;
+    const inA = new Set(a.map(key));
+    expect(b.some((p) => inA.has(key(p)))).toBe(false);
+  });
+});
+
+describe('diffFrame（Q3-4 按 8×8 块、带容差）', () => {
+  const T = 255; // 透明色下标
+  /** 每个像素 RGB 都等于 v(p) 的帧 */
+  const solid = (w: number, h: number, v: (p: number) => number) => {
+    const data = new Uint8ClampedArray(w * h * 4);
+    for (let p = 0; p < w * h; p++) data.set([v(p), v(p), v(p), 255], p * 4);
+    return data;
+  };
+  /** 下标直接取 R 值（测试里调色板无关紧要） */
+  const toIndex = (rgba: Uint8ClampedArray) =>
+    Uint8Array.from({ length: rgba.length / 4 }, (_, p) => rgba[p * 4] as number);
+
+  it('容差 0 时与逐像素比较下标的旧做法结果相同', () => {
+    let seed = 7;
+    const rand = () => {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      return seed;
+    };
+    const w = 13;
+    const h = 11;
+    const [first, ...rest] = Array.from({ length: 6 }, () => solid(w, h, () => (rand() >> 8) % 4));
+    if (!first) throw new Error('no frames');
+    const state = initDiffState(toIndex(first), first);
+    const shownOld = toIndex(first);
+    for (const f of rest) {
+      const index = toIndex(f);
+      const expected = index.map((v, p) => {
+        if (v === shownOld[p]) return T;
+        shownOld[p] = v;
+        return v;
+      });
+      expect(diffFrame(state, index, f, w, h, T, 0)).toEqual(expected);
+      expect(state.shown).toEqual(shownOld);
+    }
+  });
+
+  it('块内全部在容差内时整块透明，画面与记录都不变', () => {
+    const a = solid(8, 8, () => 100);
+    const state = initDiffState(toIndex(a), a);
+    const b = solid(8, 8, (p) => 100 + (p % 2 ? 4 : -4));
+    expect([...diffFrame(state, toIndex(b), b, 8, 8, T, 4)].every((v) => v === T)).toBe(true);
+    expect([...state.shown].every((v) => v === 100)).toBe(true);
+    expect([...state.written].every((v, i) => v === (i % 4 === 3 ? 255 : 100))).toBe(true);
+  });
+
+  it('块内有一个像素超出容差时整块重写：下标没变的仍写透明，记录整块更新', () => {
+    const a = solid(8, 8, () => 100);
+    const state = initDiffState(toIndex(a), a);
+    const b = solid(8, 8, (p) => (p === 0 ? 120 : p === 1 ? 100 : 102));
+    const out = diffFrame(state, toIndex(b), b, 8, 8, T, 4);
+    expect(out[0]).toBe(120);
+    expect(out[1]).toBe(T); // 下标与当前画面相同
+    expect(out[2]).toBe(102); // 本身在容差内，但所在块被重写
+    expect(state.shown[2]).toBe(102);
+    expect(state.written[2 * 4]).toBe(102);
+  });
+
+  it('宽高不是 8 的倍数时边缘的小块单独判定', () => {
+    const w = 10;
+    const h = 9;
+    const a = solid(w, h, () => 50);
+    const state = initDiffState(toIndex(a), a);
+    // 只改右下角 (9, 8)，它所在的 2×1 小块被重写，其余全透明
+    const b = solid(w, h, (p) => (p === w * h - 1 ? 90 : 50));
+    const out = diffFrame(state, toIndex(b), b, w, h, T, 4);
+    expect(out[w * h - 1]).toBe(90);
+    expect([...out].filter((v) => v !== T)).toEqual([90]);
+  });
+
+  it('和最后写入值比较：缓慢渐变的偏差不会一帧帧累积', () => {
+    const a = solid(8, 8, () => 100);
+    const state = initDiffState(toIndex(a), a);
+    // 每帧 +2、容差 4：前两帧沿用，第三帧累计 +6 超出容差，整块重写
+    const outs = [102, 104, 106].map((v) => {
+      const f = solid(8, 8, () => v);
+      return diffFrame(state, toIndex(f), f, 8, 8, T, 4)[0];
+    });
+    expect(outs).toEqual([T, T, 106]);
   });
 });

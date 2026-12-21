@@ -10,7 +10,7 @@ X turns uploaded GIFs into MP4 videos, so there is no "Save as GIF" on the web. 
 
 ![Demo: click the Save GIF button and the GIF lands in the X-GIF folder of your downloads](docs/media/demo.gif)
 
-> Status: **v0.2.3**, available on the [Chrome Web Store](https://chromewebstore.google.com/detail/bpjdkoddggihnknnfobajbdfanknbcna). The UI is available in English and Simplified Chinese and follows your browser language. GIFs are saved to `X-GIF/<tweetId>_<author>.gif` in your downloads folder by default. The options page lets you manage conversion presets (size, frame rate, colors, dithering, size limit) and change the folder and file name. Right-click the button to use a different preset once; the browser's context menu works as a fallback. See the [roadmap](docs/ROADMAP.md) (Chinese) for what's next.
+> Status: **v0.2.4**, available on the [Chrome Web Store](https://chromewebstore.google.com/detail/bpjdkoddggihnknnfobajbdfanknbcna). The UI is available in English and Simplified Chinese and follows your browser language. GIFs are saved to `X-GIF/<tweetId>_<author>.gif` in your downloads folder by default. The options page lets you manage conversion presets (size, frame rate, colors, dithering, size limit) and change the folder and file name. Right-click the button to use a different preset once; the browser's context menu works as a fallback. See the [roadmap](docs/ROADMAP.md) (Chinese) for what's next.
 
 ## Features
 
@@ -87,6 +87,7 @@ Then follow steps 1 to 5 above and load the `.output/chrome-mv3` folder.
 | `pnpm compile`                | Generate WXT types and type-check with TypeScript             |
 | `pnpm test`                   | Unit tests (Vitest)                                           |
 | `pnpm test:e2e`               | Build, then run end-to-end tests (Playwright, see e2e/README) |
+| `pnpm bench`                  | Conversion benchmark: time, size, passes, PSNR                |
 | `pnpm lint` / `pnpm lint:fix` | Biome check / auto-fix                                        |
 | `pnpm check`                  | Type check + lint + tests; must pass before committing        |
 
@@ -107,7 +108,7 @@ CI (GitHub Actions) runs `pnpm install --frozen-lockfile`, `pnpm check` and `pnp
 │   └── types/         Type declarations for untyped packages (gifenc)
 ├── public/icons/      Extension icons (16/32/48/128 PNG + source icon.svg)
 ├── e2e/               End-to-end tests (Playwright, sample page and notes)
-├── scripts/           Release notes extraction for the release workflow, store image export
+├── scripts/           Release notes extraction for the release workflow, store image export, conversion benchmark (bench/)
 ├── docs/
 │   ├── TECH-DESIGN.md Technical design
 │   ├── ROADMAP.md     Roadmap

@@ -13,6 +13,8 @@ export type FrameRGBA = {
   height: number;
   /** 本帧延迟（厘秒），由 timing.ts 计算 */
   delayCs: number;
+  /** 显示顺序的帧序号（0 起） */
+  index: number;
 };
 
 export type EncodeInput = {
@@ -23,8 +25,11 @@ export type EncodeInput = {
    * 帧序列工厂：每次调用都从头解码一遍。
    * 编码器可以先遍历一遍抽样生成全局调色板，再遍历一遍逐帧编码，避免把所有帧留在内存里。
    * 多次遍历必须串行：各次遍历共用一块画布，同时持有两个迭代器会互相覆盖。
+   *
+   * only（可选）：只要这些序号的帧。其余帧照样要解码（H.264 帧间依赖），但不上画布、不读回像素，
+   * 只抽样几帧的那一遍能省下大部分画布开销（Q3-1）。产出方可以不支持，编码器要按 index 自行过滤
    */
-  frames: () => AsyncIterable<FrameRGBA>;
+  frames: (only?: ReadonlySet<number>) => AsyncIterable<FrameRGBA>;
 };
 
 export type EncodeOptions = {

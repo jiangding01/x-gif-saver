@@ -140,6 +140,17 @@ export const modalTarget = (doc: Document, pathname: string): GifTarget | null =
   return actionBar ? { container: modal, actionBar, sources } : null;
 };
 
+/**
+ * 已知容器当前的目标（Q3-5）：点击、右键菜单只识别这一个容器，不扫全页。
+ * 容器已离开文档（虚拟滚动摘掉）、或弹窗已换成别的（地址栏变了）时返回 null
+ */
+export const targetOf = (container: Element, doc: Document, pathname: string): GifTarget | null => {
+  if (!container.isConnected) return null;
+  if (container.matches(TWEET_SELECTOR)) return tweetTarget(container);
+  const modal = modalTarget(doc, pathname);
+  return modal?.container === container ? modal : null;
+};
+
 /** GIF 播放器容器（2026-11-12 实测：X 在它上面拦截右键，浏览器菜单不出现，见 TECH-DESIGN 风险 R4） */
 const PLAYER_SELECTOR = '[data-testid="videoComponent"]';
 

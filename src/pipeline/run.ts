@@ -1,9 +1,9 @@
 import type { FinalParams, Job, JobStage } from '../core/types';
 import { decodeFrames } from './decode';
-import { degradeSteps, type EncodeParams } from './degrade';
+import { type Attempt, type EncodeParams, MAX_PASSES, pickBest, planShrink } from './degrade';
 import { demuxMp4, fetchMp4 } from './demux';
 import { ENCODERS, type EncodeInput, type FrameRGBA } from './encoders';
-import { fitSize, planFrames } from './transform';
+import { fitSize, planFrames, selectFrames } from './transform';
 
 export type RunResult = { bytes: Uint8Array; params: FinalParams };
 export type OnProgress = (stage: JobStage, ratio: number) => void;
@@ -14,8 +14,9 @@ export type OnProgress = (stage: JobStage, ratio: number) => void;
  *   M1-3 解码 + 变换：VideoDecoder 逐帧解码（decode.ts）；按 preset.maxSide 缩放、按 preset.fpsCap 抽帧、
  *        timing.ts 计算帧延迟（transform.ts）；OffscreenCanvas 取 RGBA
  *   M1-4 编码：ENCODERS[preset.encoder].encode()
- *   M2-4 目标体积：超出 preset.targetBytes 时按 degrade.ts 的四级参数降级重编码（只拆封装一次），
- *        保存最小的一次；结果里带上限、是否达标、是否降级过
+ *   M2-4 / Q3-2 目标体积：超出 preset.targetBytes 时按 degrade.ts 的体积模型估算参数重编码（只拆封装一次），
+ *        每遍用实测体积修正，含首遍最多 4 遍；保存不超过上限的最大一次，都超出时保存最小的一次；
+ *        结果里带上限、是否达标、是否降级过
  *
  * signal 触发时应尽快抛出 AbortError。
  */
@@ -41,6 +42,7 @@ export const runJob = async (
     return {
       ...size,
       plan,
+      params: p,
       colors: p.colors,
       key: `${size.width}x${size.height}:${plan.size}:${p.colors}`,
     };
@@ -59,8 +61,10 @@ export const runJob = async (
     ctx.imageSmoothingQuality = 'high';
 
     /** 每次调用从头解码一遍（编码器可两遍遍历）。共用一块画布，迭代器不可并发 */
-    async function* frames(): AsyncGenerator<FrameRGBA> {
-      for await (const frame of decodeFrames(video, signal, (ts) => plan.has(ts))) {
+    async function* frames(only?: ReadonlySet<number>): AsyncGenerator<FrameRGBA> {
+      // 只要部分帧时，其余帧在解码器输出回调里直接 close，不上画布（Q3-1）
+      const { keep, indexOf } = selectFrames(plan, only);
+      for await (const frame of decodeFrames(video, signal, keep)) {
         const timestampUs = frame.timestamp;
         let data: Uint8ClampedArray;
         try {
@@ -70,8 +74,11 @@ export const runJob = async (
           frame.close();
         }
         const delayCs = plan.get(timestampUs);
-        if (delayCs === undefined) throw new Error(`unplanned frame decoded: ${timestampUs}µs`);
-        yield { data, width, height, delayCs };
+        const index = indexOf.get(timestampUs);
+        if (delayCs === undefined || index === undefined) {
+          throw new Error(`unplanned frame decoded: ${timestampUs}µs`);
+        }
+        yield { data, width, height, delayCs, index };
       }
     }
 
@@ -117,26 +124,40 @@ export const runJob = async (
     return withTarget(firstResult, { limit, met: true, degraded: false });
   }
 
-  // 超出目标体积：逐级降级重编码。效果与已试过的参数相同的级别跳过，不白跑一遍
+  // 超出目标体积：按模型估算参数重编码，每遍用实测体积修正。估出的参数与试过的效果相同就停，不白跑一遍
+  const attemptOf = (step: ReturnType<typeof prepare>, result: RunResult): Attempt => ({
+    params: step.params,
+    side: Math.max(step.width, step.height),
+    frames: step.plan.size,
+    bytes: result.bytes.length,
+  });
+  const frameCount = (fpsCap: number | null) =>
+    planFrames(timestamps, video.durationUs, fpsCap).size;
+  const history: Attempt[] = [attemptOf(first, firstResult)];
+  const results: RunResult[] = [firstResult];
   const tried = new Set([first.key]);
-  const steps: ReturnType<typeof prepare>[] = [];
-  for (const params of degradeSteps(start, Math.max(first.width, first.height))) {
-    const step = prepare(params);
-    if (tried.has(step.key)) continue;
-    tried.add(step.key);
-    steps.push(step);
-  }
-  let best = firstResult;
-  for (const [i, step] of steps.entries()) {
+  for (let pass = 0; ; pass++) {
     signal.throwIfAborted();
+    const params = planShrink({ start, limit, history, frameCount });
+    if (!params) break;
+    const step = prepare(params);
+    if (tried.has(step.key)) break;
+    tried.add(step.key);
+    // 进度按最多还能编几遍算；提前达标时进度条直接进入保存
     const result = await encodeOnce(
       step,
-      reporter('shrinking', (r) => (i + r) / steps.length),
+      reporter('shrinking', (r) => (pass + r) / (MAX_PASSES - 1)),
     );
-    // 保存最小的一次：降级后通常更小，但不保证（例如颜色变少后帧间差分变差）
-    if (result.bytes.length < best.bytes.length) best = result;
-    if (result.bytes.length <= limit) break;
+    history.push(attemptOf(step, result));
+    results.push(result);
   }
+  const best =
+    results[
+      pickBest(
+        history.map((a) => a.bytes),
+        limit,
+      )
+    ] ?? firstResult;
   return withTarget(best, {
     limit,
     met: best.bytes.length <= limit,

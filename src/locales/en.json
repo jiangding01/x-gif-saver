@@ -125,7 +125,7 @@
     "maxSide": "Longest side up to",
     "fps": "Frame rate up to",
     "size": "File size up to",
-    "sizeHint": "If it's larger, it's re-encoded with fewer colors, then a lower frame rate, then a smaller size (up to 4 tries). Range $1–$2",
+    "sizeHint": "If it's larger, it's re-encoded with fewer colors, a lower frame rate and a smaller size as needed (up to 3 tries). Range $1–$2",
     "colors": "Colors",
     "colorsHint": "Fewer colors make smaller files but more banding in gradients",
     "dither": "Dithering",
