@@ -3,7 +3,7 @@
 //   第二遍：逐帧有序抖动映射到调色板，再做帧间差分 + writeFrame
 // gifenc 自带的 applyPalette 不抖动、每帧重建缓存，所以「不抖动」模式也走同一张查找表（spread = 0）。
 //
-// 帧间差分：与当前画面相同的像素写成透明色，dispose = 1 叠加在上一帧上。成片透明像素 LZW 后几乎不占空间，
+// 帧间差分：与当前画面相同（或按 8×8 块判定变化在容差内）的像素写成透明色，dispose = 1 叠加在上一帧上。成片透明像素 LZW 后几乎不占空间，
 // 实测 179 帧 480×480 从 15.7MB 降到约 1/7（ffmpeg 默认也这样做）。有序抖动让静止区域每帧下标完全相同，
 // 差分才有效。gifenc 不支持写局部矩形（帧位置固定为 0,0），所以只做透明不做裁剪。
 
@@ -70,22 +70,98 @@ export const samplePixels = (
 const DISPOSE_KEEP = 1;
 
 /**
- * 帧间差分：与当前画面（shown）相同的像素写成 transparentIndex，不同的写真实下标并更新 shown。
- * shown 会被原地修改，表示叠加本帧后的画面。
+ * 帧间差分的容差（Q3-4）：8×8 块里每个像素的源 RGB 与「最后一次写入时的源 RGB」各通道相差都不超过它，
+ * 整块写透明。H.264 的噪点让画面没动的地方每帧也有几级的抖动，下标跟着跳，逐像素比下标省不下来。
+ * 实测（s65 均衡）：4 → 体积 −21%、平均 PSNR −0.12dB；8 → −41%、−0.50dB；12 → −51%、−1.06dB。
+ * 按「平均降幅 ≤ 0.5dB、最差帧 ≤ 1dB 的最大值」取 4
+ */
+export const DIFF_TOLERANCE = 4;
+/** 判定块与 Bayer 抖动网格对齐：一个块要么整块沿用、要么整块重写，抖动纹理不会被切碎 */
+const DIFF_BLOCK = 8;
+
+/** 差分状态：当前画面的调色板下标，与每个像素最后一次写入时的源像素（RGBA，A 不参与比较） */
+export type DiffState = { shown: Uint8Array; written: Uint8ClampedArray };
+
+/** 首帧完整写入后的差分状态 */
+export const initDiffState = (index: Uint8Array, rgba: Uint8ClampedArray): DiffState => ({
+  shown: index.slice(),
+  written: rgba.slice(),
+});
+
+/** 块内每个像素与最后写入值的 RGB 各通道差都不超过 tolerance */
+const blockStill = (
+  written: Uint8ClampedArray,
+  rgba: Uint8ClampedArray,
+  width: number,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  tolerance: number,
+): boolean => {
+  for (let y = y0; y < y1; y++) {
+    const end = (y * width + x1) * 4;
+    for (let i = (y * width + x0) * 4; i < end; i += 4) {
+      const dr = (rgba[i] as number) - (written[i] as number);
+      const dg = (rgba[i + 1] as number) - (written[i + 1] as number);
+      const db = (rgba[i + 2] as number) - (written[i + 2] as number);
+      if (
+        dr > tolerance ||
+        dr < -tolerance ||
+        dg > tolerance ||
+        dg < -tolerance ||
+        db > tolerance ||
+        db < -tolerance
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
+};
+
+/**
+ * 帧间差分（按 8×8 块，带容差）：
+ * - 块内全部在容差内：整块写 transparentIndex，沿用上一帧的画面
+ * - 否则整块按本帧重写：下标与当前画面相同的像素仍写透明（省空间），不同的写真实下标；
+ *   整块的「最后写入像素」更新为本帧源像素
+ * 和「最后写入值」而不是上一帧比：缓慢渐变的偏差始终不超过 tolerance，不会一帧帧累积。
+ * tolerance = 0 时与逐像素比下标的旧做法结果相同。state 会被原地修改
  */
 export const diffFrame = (
-  shown: Uint8Array,
+  state: DiffState,
   index: Uint8Array,
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number,
   transparentIndex: number,
+  tolerance: number,
 ): Uint8Array => {
+  const { shown, written } = state;
   const out = new Uint8Array(index.length);
-  for (let p = 0; p < index.length; p++) {
-    const v = index[p] as number;
-    if (v === shown[p]) {
-      out[p] = transparentIndex;
-    } else {
-      out[p] = v;
-      shown[p] = v;
+  for (let y0 = 0; y0 < height; y0 += DIFF_BLOCK) {
+    const y1 = Math.min(y0 + DIFF_BLOCK, height);
+    for (let x0 = 0; x0 < width; x0 += DIFF_BLOCK) {
+      const x1 = Math.min(x0 + DIFF_BLOCK, width);
+      const still = blockStill(written, rgba, width, x0, y0, x1, y1, tolerance);
+      for (let y = y0; y < y1; y++) {
+        const start = y * width + x0;
+        const end = y * width + x1;
+        if (still) {
+          out.fill(transparentIndex, start, end);
+          continue;
+        }
+        for (let p = start; p < end; p++) {
+          const v = index[p] as number;
+          if (v === shown[p]) {
+            out[p] = transparentIndex;
+          } else {
+            out[p] = v;
+            shown[p] = v;
+          }
+        }
+        written.set(rgba.subarray(start * 4, end * 4), start * 4);
+      }
     }
   }
   return out;
@@ -138,13 +214,15 @@ export const gifencEncoder: Encoder = {
     // 第二遍：逐帧抖动 + 写入
     const gif = GIFEncoder({ initialCapacity: initialCapacity(width, height, frameCount) });
     let written = 0;
-    let shown: Uint8Array | null = null;
+    let state: DiffState | null = null;
     for await (const frame of input.frames()) {
       signal.throwIfAborted();
       const index = ditherToIndex(frame.data, width, height, lookup, spread);
-      const first: boolean = shown === null;
-      const pixels: Uint8Array = shown ? diffFrame(shown, index, transparentIndex) : index;
-      shown ??= index;
+      const first: boolean = state === null;
+      const pixels: Uint8Array = state
+        ? diffFrame(state, index, frame.data, width, height, transparentIndex, DIFF_TOLERANCE)
+        : index;
+      state ??= initDiffState(index, frame.data);
       gif.writeFrame(pixels, width, height, {
         // 首帧写入全局调色板与无限循环、完整画面；之后的帧沿用全局调色板，只写变化的像素
         ...(first ? { palette, repeat: 0 } : { transparent: true, transparentIndex }),

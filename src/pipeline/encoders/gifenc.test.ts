@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { gifencEncoder, SAMPLE_FRAMES, sampleIndices, samplePixels, sampleStride } from './gifenc';
+import {
+  diffFrame,
+  gifencEncoder,
+  initDiffState,
+  SAMPLE_FRAMES,
+  sampleIndices,
+  samplePixels,
+  sampleStride,
+} from './gifenc';
 import type { EncodeInput, FrameRGBA } from './index';
 
 type ParsedGif = {
@@ -354,5 +362,86 @@ describe('sampleStride / samplePixels（Q3-3）', () => {
     const key = ([x, y]: readonly [number | undefined, number | undefined]) => `${x},${y}`;
     const inA = new Set(a.map(key));
     expect(b.some((p) => inA.has(key(p)))).toBe(false);
+  });
+});
+
+describe('diffFrame（Q3-4 按 8×8 块、带容差）', () => {
+  const T = 255; // 透明色下标
+  /** 每个像素 RGB 都等于 v(p) 的帧 */
+  const solid = (w: number, h: number, v: (p: number) => number) => {
+    const data = new Uint8ClampedArray(w * h * 4);
+    for (let p = 0; p < w * h; p++) data.set([v(p), v(p), v(p), 255], p * 4);
+    return data;
+  };
+  /** 下标直接取 R 值（测试里调色板无关紧要） */
+  const toIndex = (rgba: Uint8ClampedArray) =>
+    Uint8Array.from({ length: rgba.length / 4 }, (_, p) => rgba[p * 4] as number);
+
+  it('容差 0 时与逐像素比较下标的旧做法结果相同', () => {
+    let seed = 7;
+    const rand = () => {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      return seed;
+    };
+    const w = 13;
+    const h = 11;
+    const [first, ...rest] = Array.from({ length: 6 }, () => solid(w, h, () => (rand() >> 8) % 4));
+    if (!first) throw new Error('no frames');
+    const state = initDiffState(toIndex(first), first);
+    const shownOld = toIndex(first);
+    for (const f of rest) {
+      const index = toIndex(f);
+      const expected = index.map((v, p) => {
+        if (v === shownOld[p]) return T;
+        shownOld[p] = v;
+        return v;
+      });
+      expect(diffFrame(state, index, f, w, h, T, 0)).toEqual(expected);
+      expect(state.shown).toEqual(shownOld);
+    }
+  });
+
+  it('块内全部在容差内时整块透明，画面与记录都不变', () => {
+    const a = solid(8, 8, () => 100);
+    const state = initDiffState(toIndex(a), a);
+    const b = solid(8, 8, (p) => 100 + (p % 2 ? 4 : -4));
+    expect([...diffFrame(state, toIndex(b), b, 8, 8, T, 4)].every((v) => v === T)).toBe(true);
+    expect([...state.shown].every((v) => v === 100)).toBe(true);
+    expect([...state.written].every((v, i) => v === (i % 4 === 3 ? 255 : 100))).toBe(true);
+  });
+
+  it('块内有一个像素超出容差时整块重写：下标没变的仍写透明，记录整块更新', () => {
+    const a = solid(8, 8, () => 100);
+    const state = initDiffState(toIndex(a), a);
+    const b = solid(8, 8, (p) => (p === 0 ? 120 : p === 1 ? 100 : 102));
+    const out = diffFrame(state, toIndex(b), b, 8, 8, T, 4);
+    expect(out[0]).toBe(120);
+    expect(out[1]).toBe(T); // 下标与当前画面相同
+    expect(out[2]).toBe(102); // 本身在容差内，但所在块被重写
+    expect(state.shown[2]).toBe(102);
+    expect(state.written[2 * 4]).toBe(102);
+  });
+
+  it('宽高不是 8 的倍数时边缘的小块单独判定', () => {
+    const w = 10;
+    const h = 9;
+    const a = solid(w, h, () => 50);
+    const state = initDiffState(toIndex(a), a);
+    // 只改右下角 (9, 8)，它所在的 2×1 小块被重写，其余全透明
+    const b = solid(w, h, (p) => (p === w * h - 1 ? 90 : 50));
+    const out = diffFrame(state, toIndex(b), b, w, h, T, 4);
+    expect(out[w * h - 1]).toBe(90);
+    expect([...out].filter((v) => v !== T)).toEqual([90]);
+  });
+
+  it('和最后写入值比较：缓慢渐变的偏差不会一帧帧累积', () => {
+    const a = solid(8, 8, () => 100);
+    const state = initDiffState(toIndex(a), a);
+    // 每帧 +2、容差 4：前两帧沿用，第三帧累计 +6 超出容差，整块重写
+    const outs = [102, 104, 106].map((v) => {
+      const f = solid(8, 8, () => v);
+      return diffFrame(state, toIndex(f), f, 8, 8, T, 4)[0];
+    });
+    expect(outs).toEqual([T, T, 106]);
   });
 });
