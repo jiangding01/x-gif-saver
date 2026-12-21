@@ -8,6 +8,7 @@ import {
   gifsAt,
   modalTarget,
   mp4UrlFor,
+  normalizeSource,
   parseStatusHref,
   tweetTarget,
 } from './x';
@@ -39,6 +40,24 @@ describe('gifMediaIdFrom', () => {
     expect(mp4UrlFor('HWz0LgxbUAEtAWN')).toBe(
       'https://video.twimg.com/tweet_video/HWz0LgxbUAEtAWN.mp4',
     );
+  });
+});
+
+describe('normalizeSource', () => {
+  const base = { mediaId: 'HWz0LgxbUAEtAWN', author: 'alice', tweetId: '111' };
+
+  it('丢弃 content 给的地址，按媒体 ID 重新拼', () => {
+    expect(normalizeSource({ ...base, mp4Url: 'https://evil.example/x.mp4' })).toEqual({
+      ...base,
+      mp4Url: 'https://video.twimg.com/tweet_video/HWz0LgxbUAEtAWN.mp4',
+    });
+  });
+
+  it('媒体 ID 不合法返回 null', () => {
+    for (const mediaId of ['', '../a', 'a/b', 'a.mp4?x=', 'a b']) {
+      expect(normalizeSource({ ...base, mediaId, mp4Url: '' })).toBeNull();
+    }
+    expect(normalizeSource({ ...base, mediaId: 1 as unknown as string, mp4Url: '' })).toBeNull();
   });
 });
 

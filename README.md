@@ -10,7 +10,7 @@ X turns uploaded GIFs into MP4 videos, so there is no "Save as GIF" on the web. 
 
 ![Demo: click the Save GIF button and the GIF lands in the X-GIF folder of your downloads](docs/media/demo.gif)
 
-> Status: **v0.2.2**, available on the [Chrome Web Store](https://chromewebstore.google.com/detail/bpjdkoddggihnknnfobajbdfanknbcna). The UI is available in English and Simplified Chinese and follows your browser language. GIFs are saved to `X-GIF/<tweetId>_<author>.gif` in your downloads folder by default. The options page lets you manage conversion presets (size, frame rate, colors, dithering, size limit) and change the folder and file name. Right-click the button to use a different preset once; the browser's context menu works as a fallback. See the [roadmap](docs/ROADMAP.md) (Chinese) for what's next.
+> Status: **v0.2.3**, available on the [Chrome Web Store](https://chromewebstore.google.com/detail/bpjdkoddggihnknnfobajbdfanknbcna). The UI is available in English and Simplified Chinese and follows your browser language. GIFs are saved to `X-GIF/<tweetId>_<author>.gif` in your downloads folder by default. The options page lets you manage conversion presets (size, frame rate, colors, dithering, size limit) and change the folder and file name. Right-click the button to use a different preset once; the browser's context menu works as a fallback. See the [roadmap](docs/ROADMAP.md) (Chinese) for what's next.
 
 ## Features
 

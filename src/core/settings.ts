@@ -6,12 +6,21 @@ import type { Preset, Settings } from './types';
 export { BUILTIN_PRESETS, DEFAULT_SETTINGS };
 
 /**
+ * `settingsItem`（'sync:settings'）在 chrome.storage.sync 里的实际键；版本元数据在另一个键 `settings$`。
+ * 仅供设置页关闭时的同步写入使用，其余一律走 settingsItem。
+ */
+export const SETTINGS_STORAGE_KEY = 'settings';
+
+/** Settings 结构版本，改结构时 +1 并写 migrations（设置页关闭时的同步写入也要写进版本元数据） */
+export const SETTINGS_VERSION = 1;
+
+/**
  * 设置存储项。改 Settings 结构时：version +1，并在 migrations 里写 旧结构 → 新结构 的转换，
  * 不要直接改字段含义，否则老用户的配置会读坏。
  */
 export const settingsItem = storage.defineItem<Settings>('sync:settings', {
   fallback: DEFAULT_SETTINGS,
-  version: 1,
+  version: SETTINGS_VERSION,
 });
 
 /**

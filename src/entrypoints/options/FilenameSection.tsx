@@ -18,7 +18,7 @@ import {
   validateFilename,
 } from '../../core/filename';
 import type { GifSource, Settings } from '../../core/types';
-import { mutateSettings } from './useSettings';
+import { mutateSettings, registerExitChange } from './useSettings';
 
 type Props = {
   settings: Settings;
@@ -83,6 +83,17 @@ export const FilenameSection = ({ settings, onSaved, onError }: Props) => {
 
   // 关闭设置页前把没写完的修改写入
   useEffect(() => flush, [flush]);
+
+  // 关闭标签页时不会卸载：登记还没交出去的修改，由 useSettings 在 pagehide 时统一写入
+  useEffect(
+    () =>
+      registerExitChange(() => {
+        const patch = pending.current;
+        if (Object.keys(patch).length === 0) return null;
+        return (s) => updateFilename(s, patch);
+      }),
+    [],
+  );
 
   const errors = validateFilename(draft);
 

@@ -211,6 +211,38 @@ test('按钮注入失效时：在 GIF 上右键后点「保存为 GIF」仍能�
   await page.close();
 });
 
+test('offscreen 文档空闲后关闭：关闭后再保存仍正常', async () => {
+  const page = await openTweet();
+  const button = page.locator('xgs-save-button button.save');
+  await button.click();
+  await expect(button).toHaveAttribute('data-kind', 'done', { timeout: 45_000 });
+
+  const worker = await extensionWorker();
+  const offscreenCount = () =>
+    worker.evaluate(
+      async () =>
+        (await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] })).length,
+    );
+  expect(await offscreenCount()).toBe(1);
+  // 不等 60 秒的空闲计时（由 core/idle.test.ts 覆盖）：从扩展页面直接发 offscreen:idle，
+  // 走 background 真正的关闭分支（service worker 发给自己收不到，所以借设置页发）
+  const options = await context.newPage();
+  await options.goto(`chrome-extension://${new URL(worker.url()).host}/options.html`);
+  await options.evaluate(() =>
+    chrome.runtime.sendMessage({ target: 'background', type: 'offscreen:idle' }).catch(() => {}),
+  );
+  await expect.poll(offscreenCount, { timeout: 10_000 }).toBe(0);
+  await options.close();
+
+  // 再存一次：background 按需重建 offscreen
+  await page.reload();
+  const again = page.locator('xgs-save-button button.save');
+  await again.click();
+  await expect(again).toHaveAttribute('data-kind', 'done', { timeout: 45_000 });
+  expect((await latestDownload()).header).toBe('GIF89a');
+  await page.close();
+});
+
 // 放在最后：重新加载插件会换掉 service worker，之后的用例拿不到原来的 worker
 test('插件重新加载后：没刷新页面里的旧脚本立即停止，不再报错', async () => {
   const page = await openTweet();

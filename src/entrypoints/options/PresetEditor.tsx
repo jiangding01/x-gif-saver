@@ -13,7 +13,7 @@ import {
   fieldsOf,
   PresetForm,
 } from './PresetForm';
-import { mutateSettings } from './useSettings';
+import { mutateSettings, registerExitChange } from './useSettings';
 
 type Props = {
   preset: Preset;
@@ -69,6 +69,17 @@ export const PresetEditor = ({ preset, all, id, onClose, onSaved, onError }: Pro
     firstField.current?.focus();
     return flush;
   }, [flush]);
+
+  // 关闭标签页时不会卸载：登记还没交出去的修改，由 useSettings 在 pagehide 时统一写入
+  useEffect(
+    () =>
+      registerExitChange(() => {
+        const patch = pending.current;
+        if (Object.keys(patch).length === 0) return null;
+        return (s) => updatePreset(s, presetId.current, patch);
+      }),
+    [],
+  );
 
   const errors = validatePreset({ ...preset, ...fieldsOf(draft) }, all);
 

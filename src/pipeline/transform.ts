@@ -1,6 +1,6 @@
 // 变换（ROADMAP M1-3）：输出尺寸与抽帧计划。纯函数，不依赖 WebCodecs 和画布。
 
-import { delaysFromTimestamps } from './timing';
+import { delaysFromTimestamps, MAX_GIF_FPS } from './timing';
 
 /**
  * 抽帧比较时间时的容差 = 单个时间戳按 1/100 秒取整的最大误差（0.5cs）。
@@ -24,6 +24,31 @@ export const fitSize = (
   };
 };
 
+const sumOf = (plan: Map<number, number>) => [...plan.values()].reduce((a, b) => a + b, 0);
+
+/** 按给定帧率上限抽帧并算延迟；sorted 已升序且无重复 */
+const planWithCap = (
+  sorted: number[],
+  durationUs: number,
+  fpsCap: number | null,
+): Map<number, number> => {
+  let kept = sorted;
+  if (fpsCap !== null && fpsCap > 0) {
+    const targetOf = (k: number) => Math.round((k * 1_000_000) / fpsCap);
+    kept = [];
+    let k = 0;
+    for (const ts of sorted) {
+      const reach = ts + SAMPLE_TOLERANCE_US;
+      if (reach < targetOf(k)) continue;
+      kept.push(ts);
+      while (targetOf(k) <= reach) k++;
+    }
+  }
+
+  const delays = delaysFromTimestamps(kept, durationUs);
+  return new Map(kept.map((ts, i) => [ts, delays[i] as number]));
+};
+
 /**
  * 抽帧计划：保留哪些帧、每帧延迟多少厘秒。解码前就能算好，解码时按 VideoFrame.timestamp 查表。
  *
@@ -44,19 +69,12 @@ export const planFrames = (
     if (sorted[i] === sorted[i - 1]) throw new Error(`duplicate frame timestamp: ${sorted[i]}µs`);
   }
 
-  let kept = sorted;
-  if (fpsCap !== null && fpsCap > 0) {
-    const targetOf = (k: number) => Math.round((k * 1_000_000) / fpsCap);
-    kept = [];
-    let k = 0;
-    for (const ts of sorted) {
-      const reach = ts + SAMPLE_TOLERANCE_US;
-      if (reach < targetOf(k)) continue;
-      kept.push(ts);
-      while (targetOf(k) <= reach) k++;
-    }
+  const plan = planWithCap(sorted, durationUs, fpsCap);
+  // 不限帧率时，帧间隔持续小于 2cs 会让欠账只增不减，GIF 整体变慢（如 60fps 源慢 20%）。
+  // 仅当结果真的变慢（延迟总和超过总时长 + 1cs 误差）才按 50fps 重新规划，
+  // 不给所有源加恒定上限：局部短间隔、平均帧率很低的可变帧率源不该被丢帧
+  if (fpsCap === null && sumOf(plan) > Math.round(durationUs / 10_000) + 1) {
+    return planWithCap(sorted, durationUs, MAX_GIF_FPS);
   }
-
-  const delays = delaysFromTimestamps(kept, durationUs);
-  return new Map(kept.map((ts, i) => [ts, delays[i] as number]));
+  return plan;
 };

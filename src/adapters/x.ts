@@ -33,6 +33,17 @@ export type GifTarget = {
 export const mp4UrlFor = (mediaId: string): string =>
   `https://video.twimg.com/tweet_video/${mediaId}.mp4`;
 
+const MEDIA_ID_RE = /^[A-Za-z0-9_-]+$/;
+
+/**
+ * background 收到 content 传来的 GIF 后调用（Q2-5）：只认媒体 ID，视频地址由这里按 ID 重新拼，
+ * 不使用 content 给的 mp4Url。媒体 ID 不合法（可能被拼进其他地址）返回 null
+ */
+export const normalizeSource = (source: GifSource): GifSource | null =>
+  typeof source.mediaId === 'string' && MEDIA_ID_RE.test(source.mediaId)
+    ? { ...source, mp4Url: mp4UrlFor(source.mediaId) }
+    : null;
+
 /** 从 <video> 的 src / poster 解析 GIF 媒体 ID；不是 GIF 返回 null */
 export const gifMediaIdFrom = (src: string | null, poster: string | null): string | null =>
   (src && GIF_MP4_RE.exec(src)?.[1]) || (poster && GIF_POSTER_RE.exec(poster)?.[1]) || null;

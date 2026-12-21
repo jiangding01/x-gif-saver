@@ -73,4 +73,27 @@ describe('planFrames', () => {
       'duplicate frame timestamp',
     );
   });
+
+  it('60fps 匀速源不限帧率：降到 50fps，每帧 ≥ 2cs，总时长误差 ≤ 1cs', () => {
+    const ts = Array.from({ length: 120 }, (_, k) => Math.round((k * 1_000_000) / 60));
+    const plan = planFrames(ts, 2_000_000, null);
+    expect(plan.size).toBeGreaterThanOrEqual(99);
+    expect(plan.size).toBeLessThanOrEqual(101);
+    for (const cs of plan.values()) expect(cs).toBeGreaterThanOrEqual(2);
+    expect(Math.abs(sumOf(plan) - 200)).toBeLessThanOrEqual(1);
+  });
+
+  it('50fps 匀速源不限帧率：一帧不丢', () => {
+    const ts = Array.from({ length: 100 }, (_, k) => k * 20_000);
+    const plan = planFrames(ts, 2_000_000, null);
+    expect(plan.size).toBe(100);
+    expect(sumOf(plan)).toBe(200);
+  });
+
+  it('可变帧率（局部短间隔、平均帧率低）不被恒定上限误伤：8 帧全保留，总和 90cs', () => {
+    const ts = [0, 15, 30, 45, 300, 315, 330, 600].map((ms) => ms * 1000);
+    const plan = planFrames(ts, 900_000, null);
+    expect(plan.size).toBe(8);
+    expect(sumOf(plan)).toBe(90);
+  });
 });
