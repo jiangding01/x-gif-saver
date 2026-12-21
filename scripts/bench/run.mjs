@@ -139,7 +139,10 @@ for (const sample of samples) {
       fps: params.fps,
       colors: params.colors,
       passes,
-      target: params.target ? (params.target.met ? '达标' : '未达标') : '-',
+      // 达标情况 + 体积 ÷ 上限
+      target: params.target
+        ? `${params.target.met ? '达标' : '未达标'} ${(params.bytes / params.target.limit).toFixed(2)}`
+        : '-',
       ...(params.frameCount === frames
         ? psnrOf(gif, sample, params.width, params.height)
         : { avg: '-', min: '-' }),
@@ -162,7 +165,7 @@ const head = [
   'fps',
   '颜色',
   '编码遍数',
-  '目标体积',
+  '目标体积（÷ 上限）',
   'PSNR 平均',
   '最差帧',
 ];
