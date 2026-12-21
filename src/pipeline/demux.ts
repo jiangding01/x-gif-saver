@@ -36,7 +36,13 @@ export const fetchMp4 = async (url: string, signal: AbortSignal): Promise<ArrayB
     throw wrapError('fetchFailed', err);
   }
   if (!res.ok) throw jobError('fetchFailed', `HTTP ${res.status}`);
-  return res.arrayBuffer();
+  try {
+    // 必须 return await：try 里直接 return Promise，catch 接不住读取响应体中途断网的拒绝
+    return await res.arrayBuffer();
+  } catch (err) {
+    if (signal.aborted) throw err;
+    throw wrapError('fetchFailed', err);
+  }
 };
 
 type AvcCBox = { size: number; write: (stream: DataStream) => void };

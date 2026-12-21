@@ -5,6 +5,9 @@
 
 export const MIN_DELAY_CS = 2;
 
+/** 浏览器能按原速播放的最高帧率（由下限推导）：100 / 2 = 50fps */
+export const MAX_GIF_FPS = 100 / MIN_DELAY_CS;
+
 /**
  * @param timestampsUs 每帧的显示时间戳（微秒，来自 VideoFrame.timestamp），升序
  * @param durationUs 视频总时长（微秒），用作最后一帧的结束时刻

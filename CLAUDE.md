@@ -19,7 +19,7 @@ Chrome MV3 插件：把 X 上的 GIF（实为 MP4）在本地转成 .gif 下载�
 - 识别 X 的 DOM 只依赖 `data-testid`、`role` 和媒体地址，不依赖 `r-xxxx`/`css-xxxx` 样式类名
 - 消息必须带 `target` 字段并用 `core/messages.ts` 里的类型守卫过滤；content 与 background 之间按 `requestId`（一次点击）+ `mediaId` 路由，不暴露 jobId
 - 改 `Settings` 结构：`core/settings.ts` 的 `version` +1 并写 `migrations`
-- 写设置一律用设置页的 `mutateSettings`（读最新值 → 套用 `core/presets.ts` 等纯函数 → 写回），不要拿组件 state 整份覆盖；默认数据放 `core/defaults.ts`（不依赖 WXT，单测可直接引用）
+- 写设置一律用设置页的 `mutateSettings`（读最新值 → 套用 `core/presets.ts` 等纯函数 → 写回），不要拿组件 state 整份覆盖；默认数据放 `core/defaults.ts`（不依赖 WXT，单测可直接引用）。唯一例外：设置页关闭时 `options/useSettings.ts` 在 `pagehide` 里同步直接写 `chrome.storage.sync`（页面即将销毁，两跳异步来不及），值与 `settings$` 版本元数据一起写（`options/exitWrite.ts`），版本号用 `core/settings.ts` 的 `SETTINGS_VERSION`
 - 新增编码器/站点按 TECH-DESIGN §4.2 的扩展点做，不改流水线主流程
 - 下载是否完成以 `downloads.onChanged`（complete / interrupted）为准，`downloads.download()` 返回只代表开始；转换完先报「保存中」，complete 才发 `job:done`
 - 下载路径一律由 `core/filename.ts` 的 `renderFilename` 生成，设置页示例也调用它，保证所见即所得；清洗规则只改这一处
@@ -37,7 +37,7 @@ Chrome MV3 插件：把 X 上的 GIF（实为 MP4）在本地转成 .gif 下载�
 
 - `.npmrc` 固定 npm 官方源，不要改成其他源；锁文件按官方源生成
 - 文案格式：不能出现 `$1$2` 这类写法（Chrome 读成具名占位符 `$1$`，整个扩展加载失败，只在浏览器日志里报 `Variable $1$ used but not defined`）；`{名字}` 会被 `@wxt-dev/i18n` 当具名参数，字面量 `{author}` 要用 `$1` 传入
-- content script 里由页面事件、观察器、定时器触发的代码，要用 `ctx.requestAnimationFrame` / `ctx.setTimeout` 等 WXT 包装或先查 `ctx.isInvalid`：插件重新加载或更新后，没刷新页面里的旧脚本会继续运行，但 `chrome.i18n`、`chrome.runtime` 已不可用；查 `ctx.isInvalid` 会触发 `onInvalidated` 清理
+- content script 里由页面事件、观察器、定时器触发的代码，要用 WXT 包装或先查 `ctx.isInvalid`；会反复调用的（扫描调度、每个任务的定时器）用原生 `requestAnimationFrame` / `window.setTimeout` 并在回调开头查 `ctx.isInvalid`，因为 `ctx.*` 包装每调用一次都往失效信号上挂一个不注销的监听，只调用一次的才用 `ctx.*`：插件重新加载或更新后，没刷新页面里的旧脚本会继续运行，但 `chrome.i18n`、`chrome.runtime` 已不可用；查 `ctx.isInvalid` 会触发 `onInvalidated` 清理
 - 本机 macOS 上 e2e 的 `--lang` 不生效（跟随系统语言），中英两遍要到 CI（Linux）才真正分开；断言文案要用 `chrome.i18n.getMessage` 取，不要写死
 - Biome 也会格式化 Markdown（含表格），改文档后跑 `pnpm lint:fix`
 - `mp4box`、`gifenc` 已声明但 M1-2 ~ M1-4 才用，不是冗余依赖

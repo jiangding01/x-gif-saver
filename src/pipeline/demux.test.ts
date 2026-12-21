@@ -101,6 +101,32 @@ describe('fetchMp4', () => {
     });
   });
 
+  it('读响应体中途失败（断网）也报 fetchFailed', async () => {
+    vi.stubGlobal('fetch', async () => {
+      const res = new Response('');
+      res.arrayBuffer = () => Promise.reject(new TypeError('network error'));
+      return res;
+    });
+    await expect(
+      fetchMp4('https://video.twimg.com/x.mp4', new AbortController().signal),
+    ).rejects.toMatchObject({ code: 'fetchFailed', detail: 'network error' });
+  });
+
+  it('读响应体时被取消，原样抛出 AbortError', async () => {
+    const abort = new AbortController();
+    vi.stubGlobal('fetch', async () => {
+      const res = new Response('');
+      res.arrayBuffer = () => {
+        abort.abort();
+        return Promise.reject(new DOMException('aborted', 'AbortError'));
+      };
+      return res;
+    });
+    await expect(fetchMp4('https://video.twimg.com/x.mp4', abort.signal)).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+  });
+
   it('成功时返回 ArrayBuffer', async () => {
     vi.stubGlobal('fetch', async () => new Response(new Uint8Array([1, 2, 3])));
     const buf = await fetchMp4('https://video.twimg.com/x.mp4', new AbortController().signal);

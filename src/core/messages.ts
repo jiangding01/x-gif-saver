@@ -31,7 +31,9 @@ export type ToBackground =
   | { target: 'background'; type: 'options:open' }
   | { target: 'background'; type: 'job:progress'; jobId: string; stage: JobStage; ratio: number }
   | { target: 'background'; type: 'job:done'; jobId: string; blobUrl: string; params: FinalParams }
-  | { target: 'background'; type: 'job:error'; jobId: string; error: JobError };
+  | { target: 'background'; type: 'job:error'; jobId: string; error: JobError }
+  /** offscreen 空闲（没有排队、运行中的任务，也没有未回收的 blob）一段时间：请 background 判断是否关闭它（Q2-1） */
+  | { target: 'background'; type: 'offscreen:idle' };
 
 export type ToOffscreen =
   | { target: 'offscreen'; type: 'job:run'; job: Job }

@@ -351,8 +351,10 @@ export default defineContentScript({
         // 结束后不再接收该请求的消息；失败保持显示直到用户点击重试，完成 3 秒后回到空闲
         tweetByRequest.delete(entry.task.requestId);
         if (viewOf(entry.task).kind === 'done') {
-          entry.doneTimer = ctx.setTimeout(() => {
-            if (tasks.get(tweetId) !== entry) return;
+          // 原生定时器：ctx.setTimeout 每调用一次都往失效信号上挂一个不注销的监听（Q2-6）。
+          // clearTask 会清掉它，失效时 onInvalidated 里对所有任务调了 clearTask
+          entry.doneTimer = window.setTimeout(() => {
+            if (ctx.isInvalid || tasks.get(tweetId) !== entry) return;
             clearTask(tweetId);
             refresh(tweetId);
           }, DONE_DISPLAY_MS);
@@ -447,8 +449,11 @@ export default defineContentScript({
       // 否则断开的旧脚本会不停重扫、挂按钮并在调用 chrome.i18n 时报错
       if (ctx.isInvalid) return;
       scheduled = true;
-      ctx.requestAnimationFrame(() => {
+      // 原生 rAF：ctx.requestAnimationFrame 每调用一次都往失效信号上挂一个不注销的监听，
+      // 扫描随 DOM 变动反复调度，长时间滚动后会累积（Q2-6）
+      requestAnimationFrame(() => {
         scheduled = false;
+        if (ctx.isInvalid) return;
         scan();
       });
     };
