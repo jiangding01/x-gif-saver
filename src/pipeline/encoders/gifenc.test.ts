@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { gifencEncoder, sampleIndices } from './gifenc';
+import { gifencEncoder, SAMPLE_FRAMES, sampleIndices, samplePixels, sampleStride } from './gifenc';
 import type { EncodeInput, FrameRGBA } from './index';
 
 type ParsedGif = {
@@ -292,16 +292,67 @@ describe('gifencEncoder', () => {
 });
 
 describe('sampleIndices', () => {
-  it('帧数不超过 10 时全取；只有 1 帧时取第 0 帧（不除零）', () => {
+  it('帧数不超过上限时全取；只有 1 帧时取第 0 帧（不除零）', () => {
     expect([...sampleIndices(0)]).toEqual([]);
     expect([...sampleIndices(1)]).toEqual([0]);
     expect([...sampleIndices(5)]).toEqual([0, 1, 2, 3, 4]);
   });
 
-  it('帧数多时均匀抽 10 帧，包含首尾', () => {
+  it('帧数多时均匀抽 SAMPLE_FRAMES 帧，包含首尾', () => {
     const picked = [...sampleIndices(179)];
-    expect(picked).toHaveLength(10);
+    expect(picked).toHaveLength(SAMPLE_FRAMES);
     expect(picked[0]).toBe(0);
     expect(picked.at(-1)).toBe(178);
+  });
+});
+
+describe('sampleStride / samplePixels（Q3-3）', () => {
+  it('抽样帧数不超过 10 时整帧取，之后按比例加大步长，最多 3', () => {
+    expect([1, 10, 11, 20, 21, 30, 100].map(sampleStride)).toEqual([1, 1, 2, 2, 3, 3, 3]);
+  });
+
+  /** 每个像素的 R 记 x、G 记 y，便于反查采样到了哪些位置 */
+  const coords = (w: number, h: number) => {
+    const data = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) data.set([x, y, 0, 255], (y * w + x) * 4);
+    }
+    return data;
+  };
+  const picked = (out: Uint8ClampedArray) =>
+    Array.from({ length: out.length / 4 }, (_, i) => [out[i * 4], out[i * 4 + 1]] as const);
+
+  it('步长 1 时原样返回整帧', () => {
+    const data = coords(5, 4);
+    expect(samplePixels(data, 5, 4, 7, 1)).toBe(data);
+  });
+
+  it('只取 (x + y + phase) % stride === 0 的像素，每行每列都有采样点', () => {
+    // 宽 6 能被 3 整除：按行连续取步长 3 会只落在固定几列，对角错开则不会
+    for (const [w, h, stride, phase] of [
+      [6, 6, 3, 0],
+      [6, 5, 3, 4],
+      [7, 3, 2, 1],
+    ] as const) {
+      const out = picked(samplePixels(coords(w, h), w, h, phase, stride));
+      expect(out.every(([x, y]) => ((x as number) + (y as number) + phase) % stride === 0)).toBe(
+        true,
+      );
+      const expected = [];
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) if ((x + y + phase) % stride === 0) expected.push([x, y]);
+      }
+      expect(out).toEqual(expected);
+      expect(new Set(out.map(([x]) => x)).size).toBe(w);
+      expect(new Set(out.map(([, y]) => y)).size).toBe(h);
+    }
+  });
+
+  it('相邻帧的采样位置错开', () => {
+    const a = picked(samplePixels(coords(6, 6), 6, 6, 0, 3));
+    const b = picked(samplePixels(coords(6, 6), 6, 6, 1, 3));
+    const key = ([x, y]: readonly [number | undefined, number | undefined]) => `${x},${y}`;
+    const inA = new Set(a.map(key));
+    expect(b.some((p) => inA.has(key(p)))).toBe(false);
   });
 });

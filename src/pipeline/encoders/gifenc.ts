@@ -1,5 +1,5 @@
 // gifenc 编码器（ROADMAP M1-4，TECH-DESIGN §5.2/§5.3）：两遍遍历。
-//   第一遍：均匀抽样 ≤ 10 帧拼起来量化，得到全局调色板（减少帧间闪烁，体积更小）
+//   第一遍：均匀抽样 ≤ SAMPLE_FRAMES 帧、每帧隔点取像素，拼起来量化，得到全局调色板（减少帧间闪烁，体积更小）
 //   第二遍：逐帧有序抖动映射到调色板，再做帧间差分 + writeFrame
 // gifenc 自带的 applyPalette 不抖动、每帧重建缓存，所以「不抖动」模式也走同一张查找表（spread = 0）。
 //
@@ -11,8 +11,15 @@ import { GIFEncoder, quantize } from 'gifenc';
 import { createPaletteLookup, ditherSpread, ditherToIndex } from '../dither';
 import type { Encoder, FrameRGBA } from './index';
 
-/** 生成全局调色板时最多抽样的帧数 */
-const SAMPLE_FRAMES = 10;
+/**
+ * 生成全局调色板时最多抽样的帧数。抽样间隔约为「帧数 ÷ SAMPLE_FRAMES」，比它短的镜头可能一帧都抽不到，
+ * 颜色整段错乱。帧多了就每帧隔点取，总采样量不变。
+ * Q3-3 实测（70 帧里夹 5 帧短镜头）：10 帧时短镜头最差 18.0dB；20 帧 33.7dB、30 帧 33.9dB，
+ * 按「能达标的较小值」取 20（每多抽一帧，第一遍就多一次画布读回）
+ */
+export const SAMPLE_FRAMES = 20;
+/** 总采样量约等于这么多帧的整帧像素（Q3-3 之前的做法：抽 10 帧整帧） */
+const SAMPLE_BUDGET_FRAMES = 10;
 /** 第一遍（只解码 + 抽样）占总进度的比例；第二遍还要抖动和 LZW 压缩，更慢 */
 const FIRST_PASS_SHARE = 0.4;
 
@@ -24,6 +31,39 @@ export const sampleIndices = (frameCount: number, k: number = SAMPLE_FRAMES): Se
   return new Set(
     Array.from({ length: count }, (_, i) => Math.round((i * (frameCount - 1)) / (count - 1))),
   );
+};
+
+/** 每帧隔几个像素取一个：抽样帧数不超过预算时整帧取（步长 1），否则按比例加大，最多 3 */
+export const sampleStride = (sampledFrames: number): number =>
+  Math.min(3, Math.max(1, Math.ceil(sampledFrames / SAMPLE_BUDGET_FRAMES)));
+
+/**
+ * 取一帧里满足 (x + y + phase) % stride === 0 的像素（RGBA）。按对角线错开，每行每列都有采样点，
+ * 不会出现只取某几列的竖条纹；phase 用帧序号，相邻抽样帧取到的位置也错开
+ */
+export const samplePixels = (
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  phase: number,
+  stride: number,
+): Uint8ClampedArray => {
+  if (stride === 1) return data;
+  const out = new Uint8ClampedArray(Math.ceil((width * height) / stride + height) * 4);
+  let n = 0;
+  for (let y = 0; y < height; y++) {
+    // 本行第一个满足 (x + y + phase) % stride === 0 的 x（y、phase 都非负）
+    const first = (stride - ((y + phase) % stride)) % stride;
+    for (let x = first; x < width; x += stride) {
+      const p = (y * width + x) * 4;
+      out[n] = data[p] as number;
+      out[n + 1] = data[p + 1] as number;
+      out[n + 2] = data[p + 2] as number;
+      out[n + 3] = data[p + 3] as number;
+      n += 4;
+    }
+  }
+  return out.subarray(0, n);
 };
 
 /** GIF dispose 方式 1：保留本帧，下一帧叠加在其上（帧间差分依赖它） */
@@ -67,11 +107,12 @@ export const gifencEncoder: Encoder = {
     // 第一遍：只要被抽中的帧（Q3-1：产出方据此跳过其余帧的画布读回；不支持时这里按 index 过滤）。
     // getImageData 返回独占 buffer，可直接留给 quantize
     const wanted = sampleIndices(frameCount);
+    const stride = sampleStride(wanted.size);
     const sampled: FrameRGBA['data'][] = [];
     for await (const frame of input.frames(wanted)) {
       signal.throwIfAborted();
       if (!wanted.has(frame.index)) continue;
-      sampled.push(frame.data);
+      sampled.push(samplePixels(frame.data, width, height, frame.index, stride));
       // 抽样均匀分布，按序号报进度，进度条不会停住再跳
       onProgress(((frame.index + 1) / frameCount) * FIRST_PASS_SHARE);
     }
@@ -81,11 +122,12 @@ export const gifencEncoder: Encoder = {
       );
     }
 
-    const pixels = width * height * 4;
-    const joined = new Uint8ClampedArray(pixels * sampled.length);
-    sampled.forEach((data, n) => {
-      joined.set(data, n * pixels);
-    });
+    const joined = new Uint8ClampedArray(sampled.reduce((sum, d) => sum + d.length, 0));
+    let offset = 0;
+    for (const data of sampled) {
+      joined.set(data, offset);
+      offset += data.length;
+    }
     // 留一格给透明色：量化到 colors - 1 色，透明色接在末尾（颜色值无所谓，不会被显示）
     const visible = quantize(joined, colors - 1, { format: 'rgb565' });
     const lookup = createPaletteLookup(visible);
