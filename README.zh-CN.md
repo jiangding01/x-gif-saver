@@ -10,7 +10,7 @@ X 会把上传的 GIF 转成 MP4 播放，网页上没法直接另存为 GIF。�
 
 ![演示：点「存 GIF」按钮，GIF 保存到下载目录的 X-GIF 文件夹](docs/media/demo.gif)
 
-> 当前状态：**v0.2.3**，已上架 [Chrome 应用商店](https://chromewebstore.google.com/detail/bpjdkoddggihnknnfobajbdfanknbcna)。界面支持英文和简体中文，跟随浏览器语言。GIF 默认存到下载目录的 `X-GIF/推文ID_作者.gif`；在设置页可以管理转换预设（尺寸、帧率、颜色数、抖动、体积上限），也可以改文件夹和文件名；右键按钮可临时换预设，浏览器右键菜单可兜底保存。后续计划见 [路线图](docs/ROADMAP.md)。
+> 当前状态：**v0.2.4**，已上架 [Chrome 应用商店](https://chromewebstore.google.com/detail/bpjdkoddggihnknnfobajbdfanknbcna)。界面支持英文和简体中文，跟随浏览器语言。GIF 默认存到下载目录的 `X-GIF/推文ID_作者.gif`；在设置页可以管理转换预设（尺寸、帧率、颜色数、抖动、体积上限），也可以改文件夹和文件名；右键按钮可临时换预设，浏览器右键菜单可兜底保存。后续计划见 [路线图](docs/ROADMAP.md)。
 
 ## 功能
 
@@ -87,6 +87,7 @@ pnpm build
 | `pnpm compile`                | 生成 WXT 类型并做 TypeScript 类型检查           |
 | `pnpm test`                   | 单元测试（Vitest）                              |
 | `pnpm test:e2e`               | 构建后跑端到端测试（Playwright，见 e2e/README） |
+| `pnpm bench`                  | 转换基准：耗时、体积、编码遍数、PSNR            |
 | `pnpm lint` / `pnpm lint:fix` | Biome 检查 / 自动修复                           |
 | `pnpm check`                  | 类型检查 + lint + 测试，提交前必须通过          |
 
@@ -107,7 +108,7 @@ CI（GitHub Actions）在每个 PR 和 main 上运行 `pnpm install --frozen-loc
 │   └── types/         第三方库的类型声明（gifenc）
 ├── public/icons/      插件图标（16/32/48/128 PNG + 原稿 icon.svg）
 ├── e2e/               端到端测试（Playwright，样本页面与说明）
-├── scripts/           发版工作流用的 CHANGELOG 段落提取、商店图片导出
+├── scripts/           发版工作流用的 CHANGELOG 段落提取、商店图片导出、转换基准（bench/）
 ├── docs/
 │   ├── TECH-DESIGN.md 技术方案
 │   ├── ROADMAP.md     路线图

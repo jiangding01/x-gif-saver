@@ -8,6 +8,7 @@ Chrome MV3 插件：把 X 上的 GIF（实为 MP4）在本地转成 .gif 下载�
 - `pnpm build`：构建到 `.output/chrome-mv3`，在 `chrome://extensions` 加载已解压的扩展
 - `pnpm dev`：开发模式（自动开 Chrome + 热更新）
 - `pnpm test:e2e`：构建后用 Playwright 跑端到端测试（首次先 `pnpm exec playwright install chromium`）；不访问真实网络，做法与限制见 `e2e/README.md`。改了按钮、菜单、消息或下载流程要跑一遍
+- `pnpm bench <样本.mp4 ...>`：在 Playwright 的 Chromium 里跑转换流水线，输出耗时、体积、编码遍数、PSNR；样本不入库，对比方法见 TECH-DESIGN §9。改了 `src/pipeline/` 的性能或画质要跑前后对比，数据写进 CHANGELOG
 - CI（`.github/workflows/ci.yml`）在 PR 和 main 上跑 `pnpm install --frozen-lockfile` + `pnpm check` + `pnpm build`，另起 e2e job 跑 `pnpm test:e2e`（失败时上传 `test-results/`）；升级 Action 时 SHA 和版本注释一起改（`release.yml` 同步改）
 - 发版：版本号与 CHANGELOG 随 PR 合入 main → 在 main 上打 `vX.Y.Z` 附注标签并推送（需用户同意）→ `release.yml` 校验标签与 `package.json` 一致、跑检查、打包 `x-gif-saver-vX.Y.Z.zip`、以 CHANGELOG 对应段落创建**草稿** Release → 按 `/write` 中文发布说明规范润色正文 → 用户确认后发布
 - `.wxt/` 缺失导致类型报错时：`pnpm wxt prepare`（pnpm 12 下 postinstall 不一定执行，`pnpm compile` 已内置 prepare）

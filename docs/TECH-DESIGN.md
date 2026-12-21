@@ -318,6 +318,8 @@ Settings = { defaultPresetId, presets: Preset[], filenameTemplate, subfolder }
 
 **端到端测试（Playwright，`pnpm test:e2e`，CI 独立 job）**：加载构建产物，在样本推文页上走完整链路（content script → background → offscreen → Worker → `chrome.downloads`），覆盖左键默认预设下载与文件名、右键预设菜单选「表情包」（尺寸与体积上限）、按钮注入失效时的右键菜单兜底与提示条、offscreen 空闲关闭后再保存（从设置页直接发 `offscreen:idle`，不等 60 秒计时）。按 `en-US`、`zh-CN` 两个 project 各跑一遍（`--lang`），断言里的文案从扩展自己的 `chrome.i18n.getMessage` 取；只有 Linux（CI）认 `--lang`，CI 上还断言语言确实切换了，macOS 本机两遍都跟随系统语言。不访问真实网络：页面由 Playwright `route` 提供；Worker 的视频请求 `route` 拦不到，改用本地 HTTPS 服务（openssl 临时自签证书）+ `--host-resolver-rules`；Playwright 接管下载会绕过 `onDeterminingFilename`，测试在临时浏览器配置里设默认下载目录并恢复 Chrome 默认下载行为。细节见 `e2e/README.md`。X 真实 DOM 的变化仍靠手动验收。
 
+**性能基准（`pnpm bench`，不进 CI）**：`scripts/bench/` 用 vite 把 `pipeline/run.ts` 打成普通页面，在 Playwright 的 Chromium 里对本地 MP4 跑 `runJob`（主线程，不经 Worker 与 offscreen），输出耗时（预热一次后取 `--runs` 次中位数与范围）、体积、尺寸、帧数、颜色、编码遍数、目标体积是否达标与「体积 ÷ 上限」，未抽帧时用 ffmpeg 算 PSNR（平均与最差一帧，两路先 `settb=AVTB,setpts=N` 按帧序号对齐）。用例为均衡、表情包、均衡 + 300KB 上限。样本不入库（版权属于上传者），Q3 用的是 X 上两个 GIF：s65（480×480、15fps、65 帧）、s179（800×800、20fps、179 帧），以及用 ffmpeg 拼的 cut2（s65 的 70 帧里夹 5 帧 s179 画面，测短镜头）；CHANGELOG 的对比表按这三个名字列。对比改动前后：把基线提交检出到另一个 git 工作树，同一时段交替跑（各 2 轮 × 5 次），比较最小值，差异超过 5% 才算变快或变慢（本机中位数之间的噪声有 15%~20%）；画质或编码结果不该变的改动再逐字节比对产物。
+
 **手动验收**（每个里程碑结束时过一遍）：
 
 - 时间线、推文详情页、大图浏览弹窗：带 GIF 的推文出现按钮；纯文字、图片、普通视频推文不出现
