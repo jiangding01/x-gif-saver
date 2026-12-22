@@ -194,6 +194,19 @@ test('右键按钮选「表情包」：只这一次用该预设，体积在 1MB 
   await page.close();
 });
 
+test('页面上有「解除右键限制」类扩展时：右键按钮仍弹出预设菜单', async () => {
+  const page = await openTweet();
+  const button = page.locator('xgs-save-button button.save');
+  await expect(button).toBeVisible();
+  // 这类扩展在 document 捕获阶段截断右键，事件到不了按钮
+  await page.evaluate(() =>
+    document.addEventListener('contextmenu', (e) => e.stopImmediatePropagation(), true),
+  );
+  await button.click({ button: 'right' });
+  await expect(page.locator('xgs-save-button .size', { hasText: '1MB' })).toBeVisible();
+  await page.close();
+});
+
 /** 样本用默认预设转出来约 850KB，选 0.5MB 会真正触发压缩 */
 const HALF_MB = 512 * 1024;
 const pickHalfMB = async (page: Page) => {

@@ -42,8 +42,11 @@ vi.mock('#imports', () => ({
   },
 }));
 
-const { mountSaveButton } = await import('./button');
+const { mountSaveButton, requestMenuAt } = await import('./button');
 const { createPresetMenu } = await import('./presetMenu');
+
+// 与 content script 一致：右键在 window 捕获阶段交给按钮
+window.addEventListener('contextmenu', requestMenuAt, true);
 
 // happy-dom 没有 popover API：补一个最小实现，只够菜单打开、关闭与 :popover-open 判断
 const openPopovers = new WeakSet<Element>();

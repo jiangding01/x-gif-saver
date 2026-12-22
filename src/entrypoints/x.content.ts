@@ -38,6 +38,7 @@ import {
   type ContextMenuHandler,
   mountSaveButton,
   renderButton,
+  requestMenuAt,
   type SaveButton,
 } from '../ui/button';
 import { createButtonRegistry } from '../ui/registry';
@@ -472,6 +473,8 @@ export default defineContentScript({
       const el = e.composedPath()[0];
       if (!(el instanceof Element)) return;
       lastContext = { el, at: Date.now() };
+      // 右键「存 GIF」按钮：在这里就处理，不等事件到按钮，见 requestMenuAt
+      if (requestMenuAt(e)) return;
       if (gifPlayerAt(el)) e.stopImmediatePropagation();
     };
     window.addEventListener('contextmenu', onAnyContextMenu, true);
