@@ -20,6 +20,8 @@ let context: BrowserContext;
 let userDataDir: string;
 let downloadDir: string;
 let videoServer: Server;
+/** 为 true 时视频服务返回 500，模拟下载源视频失败 */
+let videoDown = false;
 
 /**
  * 本地假冒 video.twimg.com：GIF 视频由 offscreen 里的 Worker 下载，Playwright 的 route 拦不到 Worker 的请求，
@@ -51,6 +53,10 @@ const startVideoServer = async (dir: string): Promise<number> => {
     (req, res) => {
       if (!/^\/tweet_video\/[\w-]+\.mp4/.test(req.url ?? '')) {
         res.writeHead(404).end();
+        return;
+      }
+      if (videoDown) {
+        res.writeHead(500, { 'access-control-allow-origin': '*' }).end();
         return;
       }
       res
@@ -185,6 +191,50 @@ test('右键按钮选「表情包」：只这一次用该预设，体积在 1MB 
   const file = await latestDownload();
   expect(file).toMatchObject({ header: 'GIF89a', width: 320, height: 320 });
   expect(file.size).toBeLessThanOrEqual(1024 * 1024);
+  await page.close();
+});
+
+/** 样本用默认预设转出来约 850KB，选 0.5MB 会真正触发压缩 */
+const HALF_MB = 512 * 1024;
+const pickHalfMB = async (page: Page) => {
+  await page.locator('xgs-save-button button.save').click({ button: 'right' });
+  await page.locator('xgs-save-button .size', { hasText: '0.5MB' }).click();
+};
+
+test('右键按钮选「0.5MB」：用默认预设起步，压到上限以内', async () => {
+  const page = await openTweet();
+  const button = page.locator('xgs-save-button button.save');
+  await pickHalfMB(page);
+
+  await expect(button).toHaveAttribute('data-kind', 'done', { timeout: 45_000 });
+  // 「（已降低画质压到 0.5MB 以内）」：第一个参数留空，只取后半句
+  await expect(button).toHaveAttribute(
+    'title',
+    new RegExp(`${escapeRe(await t('button.degraded', ['', '0.5MB']))}$`),
+  );
+  const file = await latestDownload();
+  expect(file.header).toBe('GIF89a');
+  expect(file.size).toBeLessThanOrEqual(HALF_MB);
+  // 从「均衡」的 480px 缩下来，不是「表情包」的 320px
+  expect(file.width).toBeGreaterThan(320);
+  await page.close();
+});
+
+test('选了体积上限后失败：左键重试仍按这个上限', async () => {
+  const page = await openTweet();
+  const button = page.locator('xgs-save-button button.save');
+  videoDown = true;
+  try {
+    await pickHalfMB(page);
+    await expect(button).toHaveAttribute('data-kind', 'error', { timeout: 45_000 });
+  } finally {
+    videoDown = false;
+  }
+  // 距上次点击不足 500ms 的点击会被当成双击忽略
+  await page.waitForTimeout(600);
+  await button.click();
+  await expect(button).toHaveAttribute('data-kind', 'done', { timeout: 45_000 });
+  expect((await latestDownload()).size).toBeLessThanOrEqual(HALF_MB);
   await page.close();
 });
 

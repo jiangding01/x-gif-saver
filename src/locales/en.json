@@ -21,6 +21,7 @@
     "missedSome": "$1 ($2 couldn't get under $3)",
     "missed": "$1 (couldn't get under $2)",
     "degraded": "$1 (quality lowered to stay under $2)",
+    "degradedEach": "$1 (quality lowered to keep each under $2)",
     "failed": "Failed: $1",
     "failedSome": "$1 of $2 GIFs failed: $3"
   },

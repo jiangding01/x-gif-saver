@@ -10,7 +10,7 @@ X turns uploaded GIFs into MP4 videos, so there is no "Save as GIF" on the web. 
 
 ![Demo: click the Save GIF button and the GIF lands in the X-GIF folder of your downloads](docs/media/demo.gif)
 
-> Status: **v0.2.4**, available on the [Chrome Web Store](https://chromewebstore.google.com/detail/bpjdkoddggihnknnfobajbdfanknbcna). The UI is available in English and Simplified Chinese and follows your browser language. GIFs are saved to `X-GIF/<tweetId>_<author>.gif` in your downloads folder by default. The options page lets you manage conversion presets (size, frame rate, colors, dithering, size limit) and change the folder and file name. Right-click the button to use a different preset once; the browser's context menu works as a fallback. See the [roadmap](docs/ROADMAP.md) (Chinese) for what's next.
+> Status: **v0.2.5**, available on the [Chrome Web Store](https://chromewebstore.google.com/detail/bpjdkoddggihnknnfobajbdfanknbcna). The UI is available in English and Simplified Chinese and follows your browser language. GIFs are saved to `X-GIF/<tweetId>_<author>.gif` in your downloads folder by default. The options page lets you manage conversion presets (size, frame rate, colors, dithering, size limit) and change the folder and file name. Right-click the button to use a different preset once; the browser's context menu works as a fallback. See the [roadmap](docs/ROADMAP.md) (Chinese) for what's next.
 
 ## Features
 
@@ -19,7 +19,7 @@ X turns uploaded GIFs into MP4 videos, so there is no "Save as GIF" on the web. 
 | Button in the action bar on the timeline, tweet pages and the media viewer, shown only when the tweet itself has a GIF; GIFs inside quoted tweets are never picked up by mistake | ✅ Done |
 | Local conversion: frame-accurate WebCodecs decoding, global palette + ordered dithering + inter-frame diffing, frame timing matches the source                                   | ✅ Done |
 | Progress, cancel, retry on failure, double-click protection                                                                                                                      | ✅ Done |
-| Right-click the button for a preset menu: use another preset once without changing the default                                                                                   | ✅ Done |
+| Right-click the button for a preset menu: use another preset, or pick a size limit (0.5 / 1 / 2MB), for this download only                                                       | ✅ Done |
 | Presets: Original / Balanced / Sticker, plus custom size, frame rate, colors and size limit (options page)                                                                       | ✅ Done |
 | Size limit: if the GIF is too large, it is re-encoded with fewer colors, a lower frame rate and a smaller size; you are told if the limit still can't be met                     | ✅ Done |
 | File name template and folder: tweet ID, author and date variables, per-author folders, live preview while typing                                                                | ✅ Done |

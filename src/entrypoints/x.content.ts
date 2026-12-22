@@ -31,7 +31,7 @@ import {
   type ToBackground,
   type ToContent,
 } from '../core/messages';
-import { describePreset, presetName } from '../core/presets';
+import { describePreset, fromMB, presetName, QUICK_TARGET_MB } from '../core/presets';
 import { resolvePreset, settingsItem } from '../core/settings';
 import type { GifSource } from '../core/types';
 import {
@@ -49,7 +49,7 @@ import {
   isRunning,
   isSettled,
   numberingFor,
-  type PickedPreset,
+  type Picked,
   type Task,
   viewOf,
 } from '../ui/state';
@@ -177,18 +177,18 @@ export default defineContentScript({
     };
 
     /**
-     * @param preset 右键菜单选的非默认预设；不传则由 background 用默认预设
+     * @param picked 右键菜单选的非默认预设或体积上限；不传则由 background 用默认预设
      * @param numbering sources 在推文里的序号（失败重试、右键只存其中一个时）；不传则按顺序 1..n
      */
     const start = async (
       tweetId: string,
       sources: GifSource[],
-      preset?: PickedPreset,
+      picked?: Picked,
       numbering?: Numbering,
     ) => {
       clearTask(tweetId);
       const requestId = crypto.randomUUID();
-      const task = createTask(requestId, sources, preset, numbering);
+      const task = createTask(requestId, sources, picked, numbering);
       tasks.set(tweetId, { task, lastEventAt: Date.now() });
       tweetByRequest.set(requestId, tweetId);
       // 点击后立即显示排队转圈，不等 background 回应
@@ -198,7 +198,7 @@ export default defineContentScript({
         type: 'job:start',
         requestId,
         sources,
-        ...(preset ? { presetId: preset.id } : {}),
+        ...(picked && ('id' in picked ? { presetId: picked.id } : picked)),
         numbering: numberingFor(task, sources),
       });
       if (!ok) failLocally(tweetId, { code: 'extensionUpdated' });
@@ -239,16 +239,16 @@ export default defineContentScript({
         case 'error': {
           // 失败态一定有任务（没有任务时是空闲），这里只为收窄类型
           if (!entry) return;
-          // 重试只重跑失败项，沿用上次的预设与序号（文件名的 _N 不变）
+          // 重试只重跑失败项，沿用上次的预设或体积上限，以及序号（文件名的 _N 不变）
           const failed = failedSources(entry.task);
-          void start(tweetId, failed, entry.task.preset, numberingFor(entry.task, failed));
+          void start(tweetId, failed, entry.task.picked, numberingFor(entry.task, failed));
           return;
         }
       }
     };
 
     /**
-     * 右键（或 ContextMenu 键）：空闲、完成、失败时弹出预设菜单，选中的预设只用于这一次。
+     * 右键（或 ContextMenu 键）：空闲、完成、失败时弹出预设菜单，选中的预设或体积上限只用于这一次。
      * 转换中不拦截，浏览器原生菜单照常出现
      */
     const onContextMenu =
@@ -264,37 +264,44 @@ export default defineContentScript({
         void settingsItem.getValue().then(
           (settings) => {
             const fallback = resolvePreset(settings);
+            const run = (picked?: Picked) => {
+              if (ctx.isInvalid) return;
+              // 选完再识别一次：菜单打开期间状态或 GIF 列表可能已变化
+              const now = targetOf(container, document, location.pathname);
+              if (!now) return;
+              const entry = tasks.get(tweetId);
+              const state = viewOf(entry?.task ?? null).kind;
+              if (state === 'queued' || state === 'progress') return;
+              lastClickAt.set(tweetId, Date.now());
+              if (state === 'error' && entry) {
+                // 重试只重跑失败项，序号沿用上次的
+                const failed = failedSources(entry.task);
+                void start(tweetId, failed, picked, numberingFor(entry.task, failed));
+              } else {
+                void start(tweetId, now.sources, picked);
+              }
+            };
             menu.open(
               button,
-              settings.presets.map((p) => ({
-                id: p.id,
-                name: presetName(p),
-                detail: describePreset(p),
-                isDefault: p.id === fallback.id,
-              })),
+              {
+                items: settings.presets.map((p) => ({
+                  id: p.id,
+                  name: presetName(p),
+                  detail: describePreset(p),
+                  isDefault: p.id === fallback.id,
+                })),
+                sizes: { baseName: presetName(fallback), bytes: QUICK_TARGET_MB.map(fromMB) },
+              },
               {
                 onPick: (id) => {
-                  if (ctx.isInvalid) return;
-                  // 选完再识别一次：菜单打开期间状态或 GIF 列表可能已变化
-                  const now = targetOf(container, document, location.pathname);
-                  if (!now) return;
-                  const entry = tasks.get(tweetId);
-                  const state = viewOf(entry?.task ?? null).kind;
-                  if (state === 'queued' || state === 'progress') return;
-                  lastClickAt.set(tweetId, Date.now());
                   const preset = settings.presets.find((p) => p.id === id);
-                  const picked = preset && preset.id !== fallback.id ? preset : undefined;
-                  const pickedPreset = picked
-                    ? { id: picked.id, name: presetName(picked) }
-                    : undefined;
-                  if (state === 'error' && entry) {
-                    // 重试只重跑失败项，序号沿用上次的
-                    const failed = failedSources(entry.task);
-                    void start(tweetId, failed, pickedPreset, numberingFor(entry.task, failed));
-                  } else {
-                    void start(tweetId, now.sources, pickedPreset);
-                  }
+                  run(
+                    preset && preset.id !== fallback.id
+                      ? { id: preset.id, name: presetName(preset) }
+                      : undefined,
+                  );
                 },
+                onPickSize: (targetBytes) => run({ targetBytes }),
                 onManage: () => void send({ target: 'background', type: 'options:open' }),
               },
               viaKeyboard,

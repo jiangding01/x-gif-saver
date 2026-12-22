@@ -258,7 +258,9 @@ export default defineBackground(() => {
           }
           try {
             const settings = await settingsItem.getValue();
-            const preset = resolvePreset(settings, msg.presetId);
+            const base = resolvePreset(settings, msg.presetId);
+            const preset =
+              msg.targetBytes === undefined ? base : { ...base, targetBytes: msg.targetBytes };
             for (const [i, source] of (sources as GifSource[]).entries()) {
               // 用户在 background 处理期间已取消：剩下的 GIF 不再开始
               if (cancelled.has(requestId)) return;
