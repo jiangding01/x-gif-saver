@@ -154,13 +154,22 @@ describe('右键菜单选的预设', () => {
     expect(viewOf(apply(two, done('A'), done('B'))).label).toBe(
       'Saved (Sticker) 2 GIFs · 3.4MB total',
     );
-    expect(createTask(R, [source('A')])).not.toHaveProperty('preset');
+    expect(createTask(R, [source('A')])).not.toHaveProperty('picked');
   });
 
   it('任务记住预设，失败重试可以沿用', () => {
     const task = apply(createTask(R, [source('A')], picked), error({ code: 'fetchFailed' }, 'A'));
-    expect(task.preset).toEqual(picked);
+    expect(task.picked).toEqual(picked);
     expect(failedSources(task).map((s) => s.mediaId)).toEqual(['A']);
+  });
+
+  it('选的是体积上限：失败后仍记着，完成提示不带预设名', () => {
+    const size = { targetBytes: 512 * 1024 };
+    const failed = apply(createTask(R, [source('A')], size), error({ code: 'fetchFailed' }, 'A'));
+    expect(failed.picked).toEqual(size);
+    expect(viewOf(apply(createTask(R, [source('A')], size), done('A'))).label).toBe(
+      'Saved 1.7MB · 480×480 · 20fps',
+    );
   });
 });
 
@@ -201,6 +210,15 @@ describe('目标体积（M2-4）', () => {
     );
     expect(viewOf(task).label).toBe(
       'Saved (Sticker) 879KB · 240×240 · 10fps · 63 colors (quality lowered to stay under 1MB)',
+    );
+  });
+
+  it('多个 GIF 都压到上限以内：总体积可能大于上限，写明上限是对每个 GIF 的', () => {
+    const target = { limit: MB, met: true, degraded: true };
+    const one = withTarget(0.9 * MB, 127, target) as Extract<ToContent, { type: 'job:done' }>;
+    const task = apply(createTask(R, [source('A'), source('B')]), one, { ...one, mediaId: 'B' });
+    expect(viewOf(task).label).toBe(
+      'Saved 2 GIFs · 1.8MB total (quality lowered to keep each under 1MB)',
     );
   });
 

@@ -33,7 +33,7 @@ X 会把上传的 GIF 转成 MP4 视频，网页上没有「保存为 GIF」。X
 • 本地转换：逐帧解码，帧时长与原片一致；全局调色板 + 有序抖动 + 帧间差分，画质和体积兼顾
 • 转换预设：内置「原画 / 均衡 / 表情包」，可自定义尺寸、帧率、颜色数和体积上限
 • 体积上限：超出时自动降低颜色数、帧率、尺寸重新转换，压不下来会明确告诉你
-• 临时换预设：右键按钮弹出预设菜单，只对这一次生效，不改默认设置
+• 临时换预设：右键按钮弹出预设菜单，也可以直接选体积上限（0.5 / 1 / 2MB），只对这一次生效，不改默认设置
 • 文件名与文件夹：支持推文 ID、作者、日期变量和按作者分文件夹，输入时实时预览
 • 兜底入口：按钮不见了时，在 GIF 上右键用浏览器菜单「保存为 GIF」
 • 进度、取消、失败重试、防重复点击
@@ -58,7 +58,7 @@ FEATURES
 • Local conversion: frame-accurate decoding with the original frame timing; global palette, ordered dithering and inter-frame diffing for a good balance of quality and size
 • Presets: Original, Balanced and Sticker built in, plus your own size, frame rate, colors and size limit
 • Size limit: if a GIF is too big, it is re-encoded with fewer colors, a lower frame rate and a smaller size. You're told if the limit still can't be met
-• Use another preset once: right-click the button to pick a preset for this download only, without changing your default
+• Use another preset once: right-click the button to pick a preset or a size limit (0.5 / 1 / 2MB) for this download only, without changing your default
 • File names and folders: tweet ID, author and date variables, per-author folders, live preview while you type
 • Fallback: if the button is missing, right-click the GIF and choose "Save as GIF" from the browser menu
 • Progress, cancel, retry on failure, double-click protection
@@ -162,7 +162,7 @@ https://github.com/jiangding01/x-gif-saver/blob/main/PRIVACY.md
 How to test:
 1. Open a post that contains a GIF, for example https://x.com/jiangding01/status/2120495755576393921 (signing in to X may be required to view posts).
 2. In the post's action bar, click the "Save GIF" button (download icon labeled GIF, next to the share button). The GIF is converted locally and saved to Downloads/X-GIF/ as a .gif file.
-3. Right-click the same button to pick a different preset for one download.
+3. Right-click the same button to pick a different preset or a size limit for one download.
 4. Click the extension's toolbar icon to open the settings page (presets, folder and file name).
 
 No account, API key or server is needed by the extension itself. All conversion happens locally in the browser.

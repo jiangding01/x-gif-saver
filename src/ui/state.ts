@@ -21,14 +21,17 @@ export type JobState = {
   params?: FinalParams;
 };
 
-/** 右键菜单选的非默认预设；未设置表示用默认预设。name 是选中时的显示名（内置预设已翻译） */
-export type PickedPreset = { id: string; name: string };
+/**
+ * 右键菜单里选的，只用于这一次：要么是非默认预设（name 是选中时的显示名，内置预设已翻译），
+ * 要么是体积上限（字节，其余参数用默认预设，F-3）。未设置表示用默认预设
+ */
+export type Picked = { id: string; name: string } | { targetBytes: number };
 
 export type Task = {
   requestId: string;
   sources: GifSource[];
-  /** 本次用的非默认预设：完成提示带上它的名字，失败重试也沿用它 */
-  preset?: PickedPreset;
+  /** 本次在菜单里选的预设或体积上限：选了预设时完成提示带上它的名字，失败重试沿用 */
+  picked?: Picked;
   /** mediaId → 状态 */
   jobs: Map<string, JobState>;
   /** 各 GIF 在推文里的序号（文件名 _N 后缀）：失败重试只带失败项时沿用，不重新从 1 编号 */
@@ -95,7 +98,7 @@ export const overallRatio = (stage: JobStage, ratio: number): number => {
 export const createTask = (
   requestId: string,
   sources: GifSource[],
-  preset?: PickedPreset,
+  picked?: Picked,
   numbering?: Numbering,
 ): Task => {
   const indexOf: Record<string, number> = {};
@@ -108,7 +111,7 @@ export const createTask = (
   return {
     requestId,
     sources,
-    ...(preset ? { preset } : {}),
+    ...(picked ? { picked } : {}),
     jobs: new Map(sources.map((s) => [s.mediaId, { phase: 'queued', ratio: 0 }])),
     numbering: { total, indexOf },
   };
@@ -203,10 +206,14 @@ const withTargetNote = (detail: string, params: FinalParams[]): string => {
       ? i18n.t('button.missedSome', [detail, String(missed), limit])
       : i18n.t('button.missed', [detail, limit]);
   }
-  return targets.some((t) => t.degraded) ? i18n.t('button.degraded', [detail, limit]) : detail;
+  if (!targets.some((t) => t.degraded)) return detail;
+  // 多个 GIF 时 detail 里是总体积，可能大于上限：写明上限是对每个 GIF 的
+  return params.length > 1
+    ? i18n.t('button.degradedEach', [detail, limit])
+    : i18n.t('button.degraded', [detail, limit]);
 };
 
-const doneLabel = (jobs: JobState[], preset?: PickedPreset): string => {
+const doneLabel = (jobs: JobState[], picked?: Picked): string => {
   const params = jobs.map((j) => j.params).filter((p): p is FinalParams => p !== undefined);
   const total = formatBytes(params.reduce((sum, p) => sum + p.bytes, 0));
   const [only] = params;
@@ -222,8 +229,8 @@ const doneLabel = (jobs: JobState[], preset?: PickedPreset): string => {
     detail = i18n.t('button.multiple', [String(jobs.length), total]);
   }
   detail = withTargetNote(detail, params);
-  return preset
-    ? i18n.t('button.savedWithPreset', [preset.name, detail])
+  return picked && 'name' in picked
+    ? i18n.t('button.savedWithPreset', [picked.name, detail])
     : i18n.t('button.saved', [detail]);
 };
 
@@ -231,7 +238,7 @@ export const viewOf = (task: Task | null): ButtonView => {
   if (!task) return idleView();
   const jobs = [...task.jobs.values()];
   if (jobs.every((j) => j.phase === 'done'))
-    return makeView('done', 1, doneLabel(jobs, task.preset));
+    return makeView('done', 1, doneLabel(jobs, task.picked));
   if (isSettled(task)) {
     const failed = jobs.filter((j) => j.phase === 'error');
     const reason = failed[0]?.message ?? i18n.t('error.unknown');

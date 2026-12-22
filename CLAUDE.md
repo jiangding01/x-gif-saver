@@ -49,6 +49,7 @@ Chrome MV3 插件：把 X 上的 GIF（实为 MP4）在本地转成 .gif 下载�
 - x.com 未启用 Trusted Types，content script 可用 `innerHTML` 写静态 SVG
 - X 的 DOM（2026-11-11 实测，详见 TECH-DESIGN 风险 R2 与决策记录）：引用卡片是 article 内 `div[role="link"]`；操作栏是含 `[data-testid="reply"]` 的 `[role="group"]`；大图弹窗 `[role="dialog"][aria-modal="true"]` 的 GIF 不在任何 article 里，且弹窗最外层还有一个包住一切的 group，找操作栏时要排除含 article 的 group；外层推文「复用」别人的 GIF 时它在引用卡片外，算外层自己的
 - 浏览器右键菜单兜底（M2-5）：content script 在 window 捕获阶段记右键位置，并对 GIF 播放器（`[data-testid="videoComponent"]` 里的 GIF）上的右键 `stopImmediatePropagation`，否则 X 可能拦截、浏览器菜单不出现；不要扩大到其他元素
+- 右键「存 GIF」按钮也在 window 捕获阶段处理（`ui/button.ts` 的 `requestMenuAt`），不要改回在按钮上监听 `contextmenu`：「解除右键限制」类扩展在 document 捕获阶段截断事件，按钮收不到
 - 手动验收需要已登录 X 的 Chrome：加载 `.output/chrome-mv3`，每次重新构建后在 `chrome://extensions` 点重新加载并刷新 x.com。找样例：搜索 `gif filter:media` / `gif filter:quote`（Latest），推文地址后加 `/video/1` 打开大图弹窗
 - WXT 的 `createShadowRootUi` 把每个 ui 的 remove 闭包挂在失效信号上且不注销，按钮移除后仍被 ctx 持有：传给它的 anchor 与回调不要直接引用页面 DOM，经可清空的持有对象传入，remove 时清空（`ui/button.ts` 的 `held`）
 - popover 元素被移出文档时只会自动隐藏、不派发 `toggle` 事件：依赖 toggle 清理的监听要另外提供 `dispose()`，由按钮移除时调用（`ui/presetMenu.ts`）

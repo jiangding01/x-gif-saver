@@ -13,6 +13,8 @@ export const MAX_SIDE_RANGE = { min: 64, max: 2048 } as const;
 export const FPS_CAP_RANGE = { min: 1, max: 50 } as const;
 /** 目标体积（MB），留空表示不限 */
 export const TARGET_MB_RANGE = { min: 0.1, max: 100 } as const;
+/** 按钮右键菜单里可直接选的体积上限（MB，F-3）。不放 5MB 的原因见 TECH-DESIGN §3.2.1 */
+export const QUICK_TARGET_MB = [0.5, 1, 2] as const;
 const MB = 1024 * 1024;
 /** 默认预设失效时的回退目标 */
 export const FALLBACK_PRESET_ID = 'balanced';

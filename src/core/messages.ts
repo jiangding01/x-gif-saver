@@ -23,6 +23,8 @@ export type ToBackground =
       requestId: string;
       sources: GifSource[];
       presetId?: string;
+      /** 只覆盖这一次的体积上限（字节），其余参数仍用上面的预设（F-3） */
+      targetBytes?: number;
       /** 缺省或不合法时按 sources 的顺序编号（见 core/filename.ts 的 ordinalOf） */
       numbering?: Numbering;
     }

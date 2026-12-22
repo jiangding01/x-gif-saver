@@ -1,13 +1,24 @@
 // 「存 GIF」按钮的右键预设菜单（ROADMAP M2-3）：选中的预设只用于这一次下载，不改默认。
+// 预设下面是几个体积上限（F-3）：点了就用默认预设转换，超出上限时自动压缩。
 // 用原生 Popover（popover="auto"）放在按钮自己的 Shadow DOM 里：进入顶层，不被推文卡片的
 // overflow 裁掉，也不用和 X 抢 z-index；点外面、按 Esc 关闭由浏览器负责。
 // 视觉模仿 X 的下拉菜单，打开时按页面背景色适配浅色 / 暗蓝 / 纯黑主题。
 
 import { i18n } from '#i18n';
+import { toMB } from '../core/presets';
 import { X_FONT } from './font';
 
 export type MenuItem = { id: string; name: string; detail: string; isDefault: boolean };
-export type MenuHandlers = { onPick: (id: string) => void; onManage: () => void };
+export type MenuContent = {
+  items: MenuItem[];
+  /** 可直接选的体积上限（字节），以及它们起步用的预设名（默认预设） */
+  sizes: { baseName: string; bytes: number[] };
+};
+export type MenuHandlers = {
+  onPick: (id: string) => void;
+  onPickSize: (bytes: number) => void;
+  onManage: () => void;
+};
 export type Rect = { top: number; bottom: number; left: number; right: number };
 export type Placement = { top: number; left: number; maxHeight: number };
 
@@ -56,7 +67,16 @@ export const moveIndex = (current: number, key: string, count: number): number |
   }
 };
 
-type Theme = { bg: string; fg: string; muted: string; hover: string; line: string; shadow: string };
+type Theme = {
+  bg: string;
+  fg: string;
+  muted: string;
+  hover: string;
+  line: string;
+  /** 描边按钮的边框，比分隔线深，免得看不出是按钮 */
+  outline: string;
+  shadow: string;
+};
 
 const parseRgb = (color: string): [number, number, number] | null => {
   const m = color.match(/rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)(?:[,\s/]+([\d.]+))?/);
@@ -75,6 +95,7 @@ export const themeFor = (pageBg: string): Theme => {
       muted: 'rgb(83, 100, 113)',
       hover: 'rgba(15, 20, 25, 0.04)',
       line: 'rgb(239, 243, 244)',
+      outline: 'rgb(207, 217, 222)',
       shadow: 'rgba(101, 119, 134, 0.2) 0 0 15px, rgba(101, 119, 134, 0.15) 0 0 3px 1px',
     };
   }
@@ -85,6 +106,7 @@ export const themeFor = (pageBg: string): Theme => {
     muted: black ? 'rgb(113, 118, 123)' : 'rgb(139, 152, 165)',
     hover: 'rgba(255, 255, 255, 0.03)',
     line: black ? 'rgb(47, 51, 54)' : 'rgb(56, 68, 77)',
+    outline: 'rgb(83, 100, 113)',
     shadow: 'rgba(255, 255, 255, 0.2) 0 0 15px, rgba(255, 255, 255, 0.15) 0 0 3px 1px',
   };
 };
@@ -112,6 +134,17 @@ export const MENU_STYLE = `
   .name { font: 700 15px/20px var(--m-font); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tag { color: rgb(29, 155, 240); font: 700 12px/20px var(--m-font); }
   .detail { grid-column: 1 / -1; color: var(--m-muted); font: 400 13px/16px var(--m-font); }
+  .size-label { display: flex; padding: 8px 16px 0; color: var(--m-muted); font: 700 13px/16px var(--m-font); }
+  .size-base { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .size-text { flex: none; white-space: pre; }
+  .sizes { display: flex; gap: 8px; padding: 8px 16px 12px; }
+  .size {
+    flex: 1; margin: 0; padding: 6px 0; border: 1px solid var(--m-outline); border-radius: 999px;
+    background: transparent; color: inherit; font: 700 14px/18px var(--m-font); text-align: center;
+    white-space: nowrap; cursor: pointer;
+  }
+  .size:hover, .size:focus-visible { background: var(--m-hover); outline: none; }
+  .size:focus-visible { box-shadow: 0 0 0 2px rgb(29, 155, 240); }
   .sep { height: 1px; margin: 4px 0; background: var(--m-line); }
   .manage { grid-template-columns: 1fr; padding-block: 12px; font: 400 15px/20px var(--m-font); }
   @media (prefers-reduced-motion: reduce) { .menu { transition: none; } }
@@ -132,7 +165,7 @@ export type PresetMenu = {
   /** viaKeyboard：键盘打开时焦点落在默认预设上；鼠标打开时焦点放在菜单本身，不预先高亮任何一项 */
   open: (
     anchor: HTMLElement,
-    items: MenuItem[],
+    content: MenuContent,
     handlers: MenuHandlers,
     viaKeyboard: boolean,
   ) => void;
@@ -154,7 +187,9 @@ export const createPresetMenu = (container: HTMLElement): PresetMenu => {
   container.append(menu);
 
   let anchorEl: HTMLElement | null = null;
-  const items = (): HTMLButtonElement[] => [...menu.querySelectorAll<HTMLButtonElement>('.item')];
+  const items = (): HTMLButtonElement[] => [
+    ...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+  ];
   const close = () => {
     if (menu.matches(':popover-open')) menu.hidePopover();
   };
@@ -173,10 +208,21 @@ export const createPresetMenu = (container: HTMLElement): PresetMenu => {
       close();
       return;
     }
+    const active = (menu.getRootNode() as ShadowRoot).activeElement as HTMLButtonElement;
+    // 体积上限横排：←→ 在这几个之间循环；↑↓ 仍按所有菜单项的顺序走
+    if (active?.classList.contains('size') && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      const sizes = items().filter((i) => i.classList.contains('size'));
+      const to = moveIndex(
+        sizes.indexOf(active),
+        e.key === 'ArrowRight' ? 'ArrowDown' : 'ArrowUp',
+        sizes.length,
+      );
+      e.preventDefault();
+      if (to !== null) sizes[to]?.focus();
+      return;
+    }
     const list = items();
-    const index = list.indexOf(
-      (menu.getRootNode() as ShadowRoot).activeElement as HTMLButtonElement,
-    );
+    const index = list.indexOf(active);
     // 焦点不在任何一项上时：↓ 到第一项，↑ 到最后一项
     const next = moveIndex(index < 0 ? (e.key === 'ArrowUp' ? 0 : -1) : index, e.key, list.length);
     if (next === null) return;
@@ -185,7 +231,7 @@ export const createPresetMenu = (container: HTMLElement): PresetMenu => {
   });
   // 鼠标移到哪一项，键盘就从哪一项继续
   menu.addEventListener('pointermove', (e) => {
-    const item = (e.target as Element).closest<HTMLButtonElement>('.item');
+    const item = (e.target as Element).closest<HTMLButtonElement>('[role="menuitem"]');
     if (item && item !== (menu.getRootNode() as ShadowRoot).activeElement) {
       item.focus({ preventScroll: true });
     }
@@ -199,7 +245,7 @@ export const createPresetMenu = (container: HTMLElement): PresetMenu => {
     if (!root.activeElement || menu.contains(root.activeElement)) anchorEl?.focus();
   });
 
-  const open: PresetMenu['open'] = (anchor, list, handlers, viaKeyboard) => {
+  const open: PresetMenu['open'] = (anchor, { items: list, sizes }, handlers, viaKeyboard) => {
     if (menu.matches(':popover-open')) return;
     anchorEl = anchor;
     const theme = themeFor(getComputedStyle(document.body).backgroundColor);
@@ -208,6 +254,7 @@ export const createPresetMenu = (container: HTMLElement): PresetMenu => {
     menu.style.setProperty('--m-muted', theme.muted);
     menu.style.setProperty('--m-hover', theme.hover);
     menu.style.setProperty('--m-line', theme.line);
+    menu.style.setProperty('--m-outline', theme.outline);
     menu.style.setProperty('--m-shadow', theme.shadow);
     menu.style.setProperty('--m-font', X_FONT);
 
@@ -231,6 +278,31 @@ export const createPresetMenu = (container: HTMLElement): PresetMenu => {
       );
       scroll.append(button);
     }
+    // 标签写明起步用的预设，免得以为要先选上限、再选预设；名字太长时只截断名字。
+    // 每个按钮的 aria-label 已是完整说法，标签不再读一遍
+    const sizeText = i18n.t('form.size');
+    const label = el('div', 'size-label');
+    label.setAttribute('aria-hidden', 'true');
+    label.append(
+      el('span', 'size-base', sizes.baseName),
+      el('span', 'size-text', ` · ${sizeText}`),
+    );
+    const row = el('div', 'sizes');
+    for (const bytes of sizes.bytes) {
+      const text = `${toMB(bytes)}MB`;
+      const button = el('button', 'size', text);
+      button.type = 'button';
+      button.tabIndex = -1;
+      button.setAttribute('role', 'menuitem');
+      button.setAttribute('aria-label', `${sizes.baseName} · ${sizeText} ${text}`);
+      button.addEventListener(
+        'click',
+        pick(() => handlers.onPickSize(bytes)),
+      );
+      row.append(button);
+    }
+    // 放在滚动区里：窗口很矮时固定住它会把预设列表挤没
+    scroll.append(label, row);
     const manage = el('button', 'item manage', i18n.t('menu.manage'));
     manage.type = 'button';
     manage.tabIndex = -1;

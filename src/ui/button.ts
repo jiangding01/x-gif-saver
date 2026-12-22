@@ -149,6 +149,23 @@ export type ContextMenuHandler = (
   viaKeyboard: boolean,
 ) => boolean;
 
+/** 按钮 → 它的右键处理函数，供 requestMenuAt 查找 */
+const menuRequests = new WeakMap<Element, (e: Event) => void>();
+
+/**
+ * 右键落在「存 GIF」按钮上时交给它处理（打开预设菜单），返回是否落在按钮上。
+ * 要在 window 捕获阶段调用，不能把监听挂在按钮上：「解除右键限制」类扩展在 document 捕获阶段
+ * stopImmediatePropagation，事件到不了按钮，弹出来的是浏览器原生菜单
+ */
+export const requestMenuAt = (e: MouseEvent): boolean => {
+  const el = e.composedPath()[0];
+  const button = el instanceof Element ? el.closest('button.save') : null;
+  const request = button && menuRequests.get(button);
+  if (!request) return false;
+  request(e);
+  return true;
+};
+
 /**
  * 按钮对推文 DOM 与回调的引用，按钮移除时清空。
  * WXT 的 createShadowRootUi 把内部的 remove 登记到 ctx.onInvalidated 且移除后不注销（WXT 0.21.5），
@@ -205,7 +222,7 @@ export const createButtonUi = async (
         e.preventDefault();
         e.stopPropagation();
       };
-      button.addEventListener('contextmenu', requestMenu);
+      menuRequests.set(button, requestMenu);
       // macOS 上 Shift+F10 不会触发 contextmenu 事件，自己接住；Windows 两者都会来，菜单打开是幂等的
       button.addEventListener('keydown', (e) => {
         if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) requestMenu(e);

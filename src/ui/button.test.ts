@@ -42,8 +42,11 @@ vi.mock('#imports', () => ({
   },
 }));
 
-const { mountSaveButton } = await import('./button');
+const { mountSaveButton, requestMenuAt } = await import('./button');
 const { createPresetMenu } = await import('./presetMenu');
+
+// 与 content script 一致：右键在 window 捕获阶段交给按钮
+window.addEventListener('contextmenu', requestMenuAt, true);
 
 // happy-dom 没有 popover API：补一个最小实现，只够菜单打开、关闭与 :popover-open 判断
 const openPopovers = new WeakSet<Element>();
@@ -101,7 +104,10 @@ describe('mountSaveButton：移除后不再引用推文 DOM', () => {
 });
 
 describe('PresetMenu.dispose：按钮移除时注销菜单的 window 监听', () => {
-  const items = [{ id: 'a', name: 'A', detail: '', isDefault: true }];
+  const content = {
+    items: [{ id: 'a', name: 'A', detail: '', isDefault: true }],
+    sizes: { baseName: 'A', bytes: [1024 * 1024] },
+  };
 
   it('菜单开着时 dispose：scroll / resize 监听移除，菜单内容（含 onPick 回调）清空', () => {
     const container = document.createElement('div');
@@ -111,7 +117,7 @@ describe('PresetMenu.dispose：按钮移除时注销菜单的 window 监听', ()
     const removed = vi.spyOn(window, 'removeEventListener');
     const menu = createPresetMenu(container);
     const onPick = vi.fn();
-    menu.open(anchor, items, { onPick, onManage: vi.fn() }, false);
+    menu.open(anchor, content, { onPick, onPickSize: vi.fn(), onManage: vi.fn() }, false);
     expect(menu.isOpen()).toBe(true);
     const listener = added.mock.calls.find(([type]) => type === 'scroll')?.[1];
     expect(listener).toBeTypeOf('function');
@@ -120,7 +126,7 @@ describe('PresetMenu.dispose：按钮移除时注销菜单的 window 监听', ()
     expect(removed).toHaveBeenCalledWith('scroll', listener, true);
     expect(removed).toHaveBeenCalledWith('resize', listener);
     expect(container.querySelector('.menu')?.childElementCount).toBe(0);
-    expect(container.querySelector('.item')).toBeNull();
+    expect(container.querySelector('[role="menuitem"]')).toBeNull();
     added.mockRestore();
     removed.mockRestore();
   });
@@ -139,5 +145,60 @@ describe('PresetMenu.dispose：按钮移除时注销菜单的 window 监听', ()
     const dispose = vi.spyOn(parts.menu, 'dispose');
     ui.remove();
     expect(dispose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('PresetMenu：直接选体积上限（F-3）', () => {
+  const MB = 1024 * 1024;
+  const openMenu = (viaKeyboard = true) => {
+    const container = document.createElement('div');
+    const anchor = document.createElement('button');
+    document.body.replaceChildren(container, anchor);
+    const handlers = { onPick: vi.fn(), onPickSize: vi.fn(), onManage: vi.fn() };
+    const menu = createPresetMenu(container);
+    menu.open(
+      anchor,
+      {
+        items: [
+          { id: 'a', name: 'Original', detail: '', isDefault: false },
+          { id: 'b', name: 'Balanced', detail: '', isDefault: true },
+        ],
+        sizes: { baseName: 'Balanced', bytes: [0.5 * MB, MB, 2 * MB] },
+      },
+      handlers,
+      viaKeyboard,
+    );
+    const press = (key: string) => {
+      const target = document.activeElement ?? container;
+      target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      return document.activeElement?.textContent;
+    };
+    const sizes = [...container.querySelectorAll<HTMLButtonElement>('.size')];
+    return { container, menu, handlers, press, sizes };
+  };
+
+  it('标签写明起步用的预设，点击回传字节数并关闭菜单', () => {
+    const { container, menu, handlers, sizes } = openMenu();
+    expect(container.querySelector('.size-label')?.textContent).toBe('Balanced · File size up to');
+    expect(sizes.map((b) => b.textContent)).toEqual(['0.5MB', '1MB', '2MB']);
+    expect(sizes[0]?.getAttribute('aria-label')).toBe('Balanced · File size up to 0.5MB');
+    sizes[0]?.click();
+    expect(handlers.onPickSize).toHaveBeenCalledExactlyOnceWith(0.5 * MB);
+    expect(handlers.onPick).not.toHaveBeenCalled();
+    expect(menu.isOpen()).toBe(false);
+  });
+
+  it('↑↓ 按预设、上限、管理预设的顺序走；←→ 只在上限之间循环', () => {
+    const { press } = openMenu();
+    expect(document.activeElement?.textContent).toContain('Balanced');
+    // 焦点在预设上时 ←→ 不处理
+    expect(press('ArrowRight')).toContain('Balanced');
+    expect(press('ArrowDown')).toBe('0.5MB');
+    expect(press('ArrowLeft')).toBe('2MB');
+    expect(press('ArrowRight')).toBe('0.5MB');
+    expect(press('ArrowRight')).toBe('1MB');
+    expect(press('ArrowDown')).toBe('2MB');
+    expect(press('ArrowDown')).toBe('Manage presets…');
+    expect(press('ArrowUp')).toBe('2MB');
   });
 });
