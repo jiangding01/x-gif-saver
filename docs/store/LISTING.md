@@ -156,16 +156,18 @@ https://github.com/jiangding01/x-gif-saver/blob/main/PRIVACY.md
 
 ## 3.1 测试说明（Test instructions）
 
-左侧「访问权限 → 测试说明」，给审核员一条可走通的测试路径，避免因找不到带 GIF 的推文而拒审。示例推文是作者自己的，审核期间要保持公开、不要删除：
+左侧「访问权限 → 测试说明」，给审核员一条可走通的测试路径，避免因找不到带 GIF 的推文而拒审。示例推文是作者自己的，审核期间要保持公开、不要删除。
+
+后台上限 500 字符（含空格和换行），超出的部分会被截断；下面这份 453 字符，改动后要重新数一遍：
 
 ```text
 How to test:
-1. Open a post that contains a GIF, for example https://x.com/jiangding01/status/2120495755576393921 (signing in to X may be required to view posts).
-2. In the post's action bar, click the "Save GIF" button (download icon labeled GIF, next to the share button). The GIF is converted locally and saved to Downloads/X-GIF/ as a .gif file.
-3. Right-click the same button to pick a different preset or a size limit for one download.
-4. Click the extension's toolbar icon to open the settings page (presets, folder and file name).
+1. Open a post with a GIF, e.g. https://x.com/jiangding01/status/2120495755576393921 (X sign-in may be required).
+2. In the action bar, click "Save as GIF" (download icon labeled GIF, next to Share). The GIF is saved to Downloads/X-GIF/.
+3. Right-click the same button to pick a preset or size limit for one download.
+4. Click the toolbar icon to open settings.
 
-No account, API key or server is needed by the extension itself. All conversion happens locally in the browser.
+The extension needs no account, API key or server. Conversion is fully local.
 ```
 
 ## 3.2 开发者账号设置
