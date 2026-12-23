@@ -159,6 +159,25 @@ const latestDownload = async () => {
   };
 };
 
+test('按钮不撑高操作栏：否则顶对齐的原生图标（Grok）会与同排错开', async () => {
+  const page = await openTweet();
+  const host = page.locator('xgs-save-button');
+  await expect(host.locator('button.save')).toBeVisible();
+  // 在同一次同步执行里量「有按钮」和「去掉按钮」两种高度，避免内容脚本中途重新挂载
+  const measured = await host.evaluate((el) => {
+    const bar = el.parentElement as HTMLElement;
+    const center = (r: DOMRect) => r.top + r.height / 2;
+    const withButton = bar.getBoundingClientRect();
+    const offset = Math.abs(center(el.getBoundingClientRect()) - center(withButton));
+    el.remove();
+    return { withButton: withButton.height, native: bar.getBoundingClientRect().height, offset };
+  });
+  expect(measured.native).toBe(20);
+  expect(measured.withButton).toBe(measured.native);
+  expect(measured.offset).toBeLessThan(0.5);
+  await page.close();
+});
+
 test('左键点按钮：用默认预设转换，按模板命名下载', async () => {
   const page = await openTweet();
   const button = page.locator('xgs-save-button button.save');

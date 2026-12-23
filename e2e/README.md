@@ -18,6 +18,6 @@ Playwright 默认接管下载并改成随机文件名，会绕过扩展的 `onDe
 
 ## 覆盖与限制
 
-- 覆盖：左键默认预设下载与文件名；右键预设菜单选「表情包」（尺寸与 1MB 体积上限）；右键菜单直接选 0.5MB（样本用默认预设约 850KB，会真正触发压缩）；选了上限后下载源视频失败（视频服务返回 500），左键重试仍按该上限；页面在 document 捕获阶段截断右键（模拟「解除右键限制」类扩展）时，右键按钮仍弹出预设菜单；按钮注入失效时的右键菜单兜底与提示条；offscreen 文档空闲后关闭、关闭后再保存仍正常（从设置页直接发 `offscreen:idle` 触发 background 的关闭分支，不等 60 秒计时，计时本身由 `core/idle.test.ts` 覆盖；用 `runtime.getContexts` 断言文档已关闭）；插件重新加载后，没刷新页面里的旧脚本立即停止、不再报错（`chrome.runtime.reload()` 模拟，用 CDP `Runtime.exceptionThrown` 收内容脚本的异常，`pageerror` 收不到 isolated world 的报错）。按 en-US、zh-CN 两种界面语言各跑一遍。
+- 覆盖：按钮不撑高操作栏（避免同排原生图标错位）；左键默认预设下载与文件名；右键预设菜单选「表情包」（尺寸与 1MB 体积上限）；右键菜单直接选 0.5MB（样本用默认预设约 850KB，会真正触发压缩）；选了上限后下载源视频失败（视频服务返回 500），左键重试仍按该上限；页面在 document 捕获阶段截断右键（模拟「解除右键限制」类扩展）时，右键按钮仍弹出预设菜单；按钮注入失效时的右键菜单兜底与提示条；offscreen 文档空闲后关闭、关闭后再保存仍正常（从设置页直接发 `offscreen:idle` 触发 background 的关闭分支，不等 60 秒计时，计时本身由 `core/idle.test.ts` 覆盖；用 `runtime.getContexts` 断言文档已关闭）；插件重新加载后，没刷新页面里的旧脚本立即停止、不再报错（`chrome.runtime.reload()` 模拟，用 CDP `Runtime.exceptionThrown` 收内容脚本的异常，`pageerror` 收不到 isolated world 的报错）。按 en-US、zh-CN 两种界面语言各跑一遍。
 - 浏览器原生右键菜单无法自动化点击：测试先真实右键 GIF，再由 service worker 发出菜单项被点击时的同一条 `context:save` 消息。
 - 只验证扩展自身逻辑；X 真实 DOM 的变化仍靠手动验收（见 TECH-DESIGN 风险 R2）。
