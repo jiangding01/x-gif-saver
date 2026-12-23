@@ -420,3 +420,4 @@ Settings = { defaultPresetId, presets: Preset[], filenameTemplate, subfolder }
 | 2026-12-21 | 目标体积改为按体积模型估算参数、实测修正，含首遍最多 4 遍                                                                  | 固定四级阶梯：最多 5 遍，最小只到 0.56 倍边长，s65 上限 300KB 时 5 遍仍未达标                                                 |
 | 2026-12-22 | 菜单里选的体积上限以默认预设起步，只覆盖 `targetBytes`                                                                     | 从「原画」起步：800×800 样本 1MB 档只从 480px 提高到 517px，耗时多约 40%；加内置预设：要写设置迁移，还会占设置页              |
 | 2026-12-22 | 按钮的右键在 window 捕获阶段处理（`requestMenuAt`），不在按钮上挂 `contextmenu` 监听                                       | 挂在按钮上：真机装了 Anti Debugger Pro（在 document 捕获阶段对右键 `stopImmediatePropagation`）时收不到事件，弹的是浏览器菜单 |
+| 2026-12-23 | 按钮宿主加 `margin-block: -8px`，不撑高操作栏                                                                              | 缩小按钮：可点区域和悬停圆形底变小；单独调整 Grok 图标：要改 X 的 DOM，且依赖它的内部结构                                     |

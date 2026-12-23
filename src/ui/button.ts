@@ -24,9 +24,14 @@ const RING_C = 2 * Math.PI * RING_R;
 // 按钮样式只作用于 .save：同一 shadow 里还有预设菜单的按钮，不能用标签选择器。
 // :host 要写在 shadow 样式表里并加 !important：WXT 给宿主设了 all: initial !important，
 // 宿主上的内联样式会被它覆盖。宿主是操作栏（flex space-between）的子项：不参与伸缩、
-// 不挤占原生按钮，也不被拉伸到操作栏高度（弹窗、详情页操作栏约 48px，拉伸后按钮会贴顶）
+// 不挤占原生按钮，也不被拉伸到操作栏高度（弹窗、详情页操作栏约 48px，拉伸后按钮会贴顶）。
+// 上下负边距抵消圆形底比图标多出的 16px：时间线操作栏只有约 20px 高，不抵消会被撑高，
+// 顶对齐的原生图标（Grok）就与居中的其他图标错开
 export const BUTTON_STYLE = `
-  :host { display: flex !important; flex: 0 0 auto !important; align-self: center !important; }
+  :host {
+    display: flex !important; flex: 0 0 auto !important; align-self: center !important;
+    margin-block: -8px !important;
+  }
   .save {
     display: flex; align-items: center; justify-content: center;
     width: calc(var(--icon) + 16px); height: calc(var(--icon) + 16px);

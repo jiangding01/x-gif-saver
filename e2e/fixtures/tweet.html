@@ -18,9 +18,10 @@
           ></video>
         </div>
         <!-- ACTION_BAR：?no-bar 时测试会去掉操作栏，模拟 X 改版导致按钮注入失效 -->
-        <div role="group">
-          <button data-testid="reply" type="button"><svg width="18.75" height="18.75"></svg></button>
-          <button data-testid="like" type="button"><svg width="18.75" height="18.75"></svg></button>
+        <!-- 布局按 X 时间线简化：flex 两端对齐，原生操作项高 20px，比「存 GIF」按钮的可点区域矮 -->
+        <div role="group" style="display: flex; justify-content: space-between">
+          <button data-testid="reply" type="button" style="height: 20px; padding: 0; border: 0"><svg width="18.75" height="18.75"></svg></button>
+          <button data-testid="like" type="button" style="height: 20px; padding: 0; border: 0"><svg width="18.75" height="18.75"></svg></button>
         </div>
         <!-- /ACTION_BAR -->
       </article>
