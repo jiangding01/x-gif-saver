@@ -330,3 +330,98 @@ describe('gifPlayerAt / gifsAt（右键菜单兜底）', () => {
     expect(gifsAt(at('.side'), '/home')).toBeNull();
   });
 });
+
+// 新版 X 网页：按 2027-01-01 实测的未登录页面裁剪（TECH-DESIGN 风险 R2）
+describe('新版 X 网页（没有 data-testid 和 <time>）', () => {
+  const newPlayer = (id: string, label = '') =>
+    `<div><video src="https://video.twimg.com/tweet_video/${id}.mp4" poster="https://pbs.twimg.com/tweet_video_thumb/${id}?format=webp&name=large"></video><div data-press-control="" data-slot="xds-context-menu-trigger"><button type="button"></button><div class="overlay">GIF${label}</div></div></div>`;
+  const newBar =
+    '<div role="group"><div data-engagement-action="reply"><button></button></div><div data-engagement-action="like"><button></button></div><div><button data-engagement-action="share"></button></div></div>';
+  const avatar = (author: string) =>
+    `<div data-post-avatar="true"></div><a href="/${author}">name</a>`;
+  const sourceLabel = '<a href="/origin/status/999">Origin</a>';
+  /** 详情页的焦点推文：外面没有 data-href */
+  const focal = (inner: string) =>
+    `<article>${avatar('Alice')}${inner}<a href="/Alice/status/111">21:51</a>${newBar}</article>`;
+  const timeline = (inner: string) =>
+    `<div role="article" data-href="/Alice/status/111"><article role="none">${avatar('Alice')}<a href="/Alice/status/111">1h</a>${inner}${newBar}</article></div>`;
+  const newQuote = (inner: string) =>
+    `<div data-slot="embedded-tweet-frame" role="link" data-href="/carol/status/333"><article>${avatar('carol')}${inner}</article></div>`;
+  const alice = (id: string) => ({
+    mediaId: id,
+    mp4Url: mp4UrlFor(id),
+    author: 'Alice',
+    tweetId: '111',
+  });
+  const at = (selector: string): Element => {
+    const el = document.querySelector(selector);
+    if (!el) throw new Error(`no ${selector}`);
+    return el;
+  };
+
+  it('封面地址没有扩展名也能解析', () => {
+    expect(
+      gifMediaIdFrom(null, 'https://pbs.twimg.com/tweet_video_thumb/Ab_-1?format=webp&name=large'),
+    ).toBe('Ab_-1');
+  });
+
+  it('详情页：作者取推文自己的，不取 GIF 来源标注和正文里的推文链接', () => {
+    mount(focal(`<a href="/other/status/888">link</a>${newPlayer('AAA', sourceLabel)}`));
+    const target = tweetTarget(at('article'));
+    expect(target?.sources).toEqual([alice('AAA')]);
+    expect(target?.actionBar.querySelector('[data-engagement-action="share"]')).not.toBeNull();
+  });
+
+  it('详情页：正文链接到同一作者的另一条推文时，仍取自己的 ID', () => {
+    mount(focal(`<a href="/Alice/status/100">earlier</a>${newPlayer('AAA')}`));
+    expect(tweetTarget(at('article'))?.sources).toEqual([alice('AAA')]);
+  });
+
+  it('旧版推文没有时间戳链接（如广告）：不走新版识别，不出按钮', () => {
+    mount(
+      `<article data-testid="tweet"><a href="/ad">ad</a><a href="/ad/status/5/analytics"></a>${gifVideo('AD')}${actionBar}</article>`,
+    );
+    expect(tweetTarget(at('article'))).toBeNull();
+  });
+
+  it('时间线：作者与推文 ID 取外层的 data-href', () => {
+    mount(timeline(newPlayer('AAA', sourceLabel)));
+    expect(tweetTarget(at('article'))?.sources).toEqual([alice('AAA')]);
+  });
+
+  it('引用卡片里嵌套的 article 不算独立推文，GIF 不算外层的', () => {
+    mount(timeline(newQuote(newPlayer('IN'))));
+    const articles = [...document.querySelectorAll('article')];
+    expect(articles).toHaveLength(2);
+    expect(articles.map(tweetTarget)).toEqual([null, null]);
+  });
+
+  it('右键 GIF：存这一个；右键操作栏：存推文自己的全部', () => {
+    mount(timeline(newPlayer('A1') + newPlayer('A2') + newQuote(newPlayer('IN'))));
+    const second = document.querySelectorAll('.overlay')[1] as Element;
+    expect(gifsAt(second, '/home')).toEqual({
+      sources: [alice('A2')],
+      numbering: { total: 2, indexes: [2] },
+    });
+    expect(gifsAt(at('[data-engagement-action="share"]'), '/home')).toEqual({
+      sources: [alice('A1'), alice('A2')],
+    });
+  });
+
+  it('右键引用卡片：在 GIF 上归属被引用推文，在文字上存外层的', () => {
+    mount(timeline(newPlayer('OUT') + newQuote(`<p class="text">hi</p>${newPlayer('IN')}`)));
+    expect(gifsAt(at('[role="link"] .overlay'), '/home')).toEqual({
+      sources: [{ mediaId: 'IN', mp4Url: mp4UrlFor('IN'), author: 'carol', tweetId: '333' }],
+    });
+    expect(gifsAt(at('[role="link"] .text'), '/home')).toEqual({ sources: [alice('OUT')] });
+  });
+
+  it('普通视频的覆盖层不算 GIF，不拦截右键', () => {
+    mount(
+      timeline(
+        '<div><video src="blob:https://x.com/1"></video><div data-slot="xds-context-menu-trigger" class="overlay"></div></div>',
+      ),
+    );
+    expect(gifPlayerAt(at('.overlay'))).toBeNull();
+  });
+});

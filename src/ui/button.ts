@@ -94,12 +94,17 @@ const progressIcon = (ratio: number) =>
       CANCEL_MARK,
   );
 
+/** 新版 X 没有 data-testid，用 data-engagement-action（见 adapters/x.ts） */
+const NATIVE_ICON_SELECTOR = ['data-testid', 'data-engagement-action']
+  .flatMap((attr) => [`[${attr}="like"] svg`, `[${attr}="reply"] svg`])
+  .join(', ');
+
 /**
  * 跟随同一排原生图标（点赞/回复）的尺寸与颜色：
  * 时间线 18.75px 灰色，详情页焦点推文 22.5px 灰色，大图弹窗 22.5px 白色（2026-11-11 实测）
  */
 const nativeIconLook = (actionBar: Element): { size: number; color: string } => {
-  const icon = actionBar.querySelector('[data-testid="like"] svg, [data-testid="reply"] svg');
+  const icon = actionBar.querySelector(NATIVE_ICON_SELECTOR);
   const size = icon?.getBoundingClientRect().height ?? 0;
   return {
     size: size > 0 ? size : DEFAULT_ICON_PX,

@@ -17,7 +17,7 @@ Chrome MV3 插件：把 X 上的 GIF（实为 MP4）在本地转成 .gif 下载�
 
 - 不用 class，用普通对象 + 函数；具名导入（`import { x } from 'y'`）
 - WXT API 从 `#imports` 导入（`browser`、`defineBackground`、`defineContentScript`、`storage` 等）
-- 识别 X 的 DOM 只依赖 `data-testid`、`role` 和媒体地址，不依赖 `r-xxxx`/`css-xxxx` 样式类名
+- 识别 X 的 DOM 只依赖 `data-testid`、`role`、语义化的 `data-*` 属性和媒体地址，不依赖 `r-xxxx`/`css-xxxx` 等样式类名。X 同时在线新旧两版网页（新版没有 `data-testid` 和 `<time>`，未登录的无痕窗口可看到），改识别逻辑要两版都测
 - 消息必须带 `target` 字段并用 `core/messages.ts` 里的类型守卫过滤；content 与 background 之间按 `requestId`（一次点击）+ `mediaId` 路由，不暴露 jobId
 - 改 `Settings` 结构：`core/settings.ts` 的 `version` +1 并写 `migrations`
 - 写设置一律用设置页的 `mutateSettings`（读最新值 → 套用 `core/presets.ts` 等纯函数 → 写回），不要拿组件 state 整份覆盖；默认数据放 `core/defaults.ts`（不依赖 WXT，单测可直接引用）。唯一例外：设置页关闭时 `options/useSettings.ts` 在 `pagehide` 里同步直接写 `chrome.storage.sync`（页面即将销毁，两跳异步来不及），值与 `settings$` 版本元数据一起写（`options/exitWrite.ts`），版本号用 `core/settings.ts` 的 `SETTINGS_VERSION`
@@ -47,8 +47,9 @@ Chrome MV3 插件：把 X 上的 GIF（实为 MP4）在本地转成 .gif 下载�
 - WXT 的静态文件目录是项目根的 `public/`（不是 `src/public`），插件图标在 `public/icons`
 - 旧 `.wxt/` 不会自愈：pull 后代码用到新的路径别名（如 v0.2.1 引入的 `#i18n`），而本地 `.wxt/tsconfig.json` 是旧版本生成的，`wxt prepare`（含 postinstall）和 `wxt build` 都会先按旧映射读入口配置，报 `Cannot find module '#i18n'` 并且每次都失败；`rm -rf .wxt` 后重新构建即可，与 import 写法无关，不要为此改代码
 - x.com 未启用 Trusted Types，content script 可用 `innerHTML` 写静态 SVG
-- X 的 DOM（2026-11-11 实测，详见 TECH-DESIGN 风险 R2 与决策记录）：引用卡片是 article 内 `div[role="link"]`；操作栏是含 `[data-testid="reply"]` 的 `[role="group"]`；大图弹窗 `[role="dialog"][aria-modal="true"]` 的 GIF 不在任何 article 里，且弹窗最外层还有一个包住一切的 group，找操作栏时要排除含 article 的 group；外层推文「复用」别人的 GIF 时它在引用卡片外，算外层自己的
-- 浏览器右键菜单兜底（M2-5）：content script 在 window 捕获阶段记右键位置，并对 GIF 播放器（`[data-testid="videoComponent"]` 里的 GIF）上的右键 `stopImmediatePropagation`，否则 X 可能拦截、浏览器菜单不出现；不要扩大到其他元素
+- 新版 X 的 DOM（2027-01-01 未登录实测，TECH-DESIGN 风险 R2、R6）：推文是没有 `data-testid` 的 `article`，时间线外层 `[role="article"][data-href]` 带推文地址，详情页没有；操作栏是含 `[data-engagement-action="reply"]` 的 `[role="group"]`；引用卡片内还嵌一层 `article`；GIF 播放器是 `<video>` 加同级覆盖层 `[data-slot="xds-context-menu-trigger"]`，覆盖层里有封面图和「来源」推文链接。登录后与大图页未验证
+- 旧版 X 的 DOM（2026-11-11 实测，详见 TECH-DESIGN 风险 R2 与决策记录）：引用卡片是 article 内 `div[role="link"]`；操作栏是含 `[data-testid="reply"]` 的 `[role="group"]`；大图弹窗 `[role="dialog"][aria-modal="true"]` 的 GIF 不在任何 article 里，且弹窗最外层还有一个包住一切的 group，找操作栏时要排除含 article 的 group；外层推文「复用」别人的 GIF 时它在引用卡片外，算外层自己的
+- 浏览器右键菜单兜底（M2-5）：content script 在 window 捕获阶段记右键位置，并对 GIF 播放器（旧版 `[data-testid="videoComponent"]`、新版覆盖层里的 GIF）上的右键 `stopImmediatePropagation`，否则 X 可能拦截、浏览器菜单不出现；不要扩大到其他元素
 - 右键「存 GIF」按钮也在 window 捕获阶段处理（`ui/button.ts` 的 `requestMenuAt`），不要改回在按钮上监听 `contextmenu`：「解除右键限制」类扩展在 document 捕获阶段截断事件，按钮收不到
 - 手动验收需要已登录 X 的 Chrome：加载 `.output/chrome-mv3`，每次重新构建后在 `chrome://extensions` 点重新加载并刷新 x.com。找样例：搜索 `gif filter:media` / `gif filter:quote`（Latest），推文地址后加 `/video/1` 打开大图弹窗
 - WXT 的 `createShadowRootUi` 把每个 ui 的 remove 闭包挂在失效信号上且不注销，按钮移除后仍被 ctx 持有：传给它的 anchor 与回调不要直接引用页面 DOM，经可清空的持有对象传入，remove 时清空（`ui/button.ts` 的 `held`）

@@ -100,13 +100,17 @@ test.beforeAll(async ({}, testInfo) => {
     expect(ui).toBe(lang);
   }
   const html = await readFile(path.join(import.meta.dirname, 'fixtures/tweet.html'), 'utf8');
+  const newHtml = await readFile(path.join(import.meta.dirname, 'fixtures/tweet-new.html'), 'utf8');
   await context.route('**/*', async (route) => {
     const url = new URL(route.request().url());
     if (url.hostname === 'x.com') {
       // ?no-bar：去掉操作栏，模拟 X 改版导致按钮注入失效
-      const body = url.searchParams.has('no-bar')
-        ? html.replace(/<!-- ACTION_BAR[\s\S]*?\/ACTION_BAR -->/, '')
-        : html;
+      // ?new-web：新版 X 网页的结构
+      const body = url.searchParams.has('new-web')
+        ? newHtml
+        : url.searchParams.has('no-bar')
+          ? html.replace(/<!-- ACTION_BAR[\s\S]*?\/ACTION_BAR -->/, '')
+          : html;
       return route.fulfill({ contentType: 'text/html; charset=utf-8', body });
     }
     if (['chrome-extension:', 'blob:', 'data:'].includes(url.protocol)) return route.continue();
@@ -270,17 +274,21 @@ test('选了体积上限后失败：左键重试仍按这个上限', async () =>
   await page.close();
 });
 
+/** 由扩展发出浏览器菜单项「保存为 GIF」被点击时的同一条消息 */
+const clickContextMenuItem = async () =>
+  (await extensionWorker()).evaluate(async () => {
+    const [tab] = await chrome.tabs.query({ url: 'https://x.com/*', active: true });
+    if (tab?.id === undefined) throw new Error('找不到样本页标签');
+    await chrome.tabs.sendMessage(tab.id, { target: 'content', type: 'context:save' });
+  });
+
 test('按钮注入失效时：在 GIF 上右键后点「保存为 GIF」仍能保存，并显示提示条', async () => {
   const page = await openTweet('?no-bar');
   await expect(page.locator('xgs-save-button')).toHaveCount(0);
   // 浏览器原生菜单无法自动化点击：先真实右键 GIF 记下位置，再由扩展发出菜单项被点击时的同一条消息
   await page.locator('[data-testid="videoComponent"]').click({ button: 'right' });
   await page.keyboard.press('Escape');
-  await (await extensionWorker()).evaluate(async () => {
-    const [tab] = await chrome.tabs.query({ url: 'https://x.com/*', active: true });
-    if (tab?.id === undefined) throw new Error('找不到样本页标签');
-    await chrome.tabs.sendMessage(tab.id, { target: 'content', type: 'context:save' });
-  });
+  await clickContextMenuItem();
 
   const toast = page.locator('xgs-toast .toast');
   const saved = escapeRe(await t('button.saved', ['']));
@@ -290,6 +298,31 @@ test('按钮注入失效时：在 GIF 上右键后点「保存为 GIF」仍能�
   const file = await latestDownload();
   expect(file.relative).toMatch(new RegExp(`^X-GIF/${TWEET_ID}_e2e_user( \\(\\d+\\))?\\.gif$`));
   expect(file.header).toBe('GIF89a');
+  await page.close();
+});
+
+test('新版 X 网页：按钮能保存，文件名用推文作者', async () => {
+  const page = await openTweet('?new-web');
+  const button = page.locator('xgs-save-button button.save');
+  await button.click();
+  await expect(button).toHaveAttribute('data-kind', 'done', { timeout: 45_000 });
+  const file = await latestDownload();
+  expect(file.relative).toMatch(new RegExp(`^X-GIF/${TWEET_ID}_e2e_user( \\(\\d+\\))?\\.gif$`));
+  expect(file.header).toBe('GIF89a');
+  await page.close();
+});
+
+test('新版 X 网页：右键 GIF 不弹 X 自己的菜单，点「保存为 GIF」能保存', async () => {
+  const page = await openTweet('?new-web');
+  const button = page.locator('xgs-save-button button.save');
+  await expect(button).toHaveAttribute('data-kind', 'idle');
+  await page.locator('[data-slot="xds-context-menu-trigger"]').click({ button: 'right' });
+  await page.keyboard.press('Escape');
+  await expect(page.locator('body')).not.toHaveAttribute('data-site-menu', 'open');
+  await clickContextMenuItem();
+  await expect(button).toHaveAttribute('data-kind', 'done', { timeout: 45_000 });
+  const file = await latestDownload();
+  expect(file.relative).toMatch(new RegExp(`^X-GIF/${TWEET_ID}_e2e_user( \\(\\d+\\))?\\.gif$`));
   await page.close();
 });
 

@@ -9,7 +9,7 @@ pnpm test:e2e                           # 先构建再跑测试
 
 ## 不访问真实网络
 
-- **x.com 页面**：Playwright 的 `route` 返回 `fixtures/tweet.html`（按实测 X DOM 裁剪，`?no-bar` 去掉操作栏模拟按钮注入失效）；其他页面请求一律拒绝。
+- **x.com 页面**：Playwright 的 `route` 返回 `fixtures/tweet.html`（按实测 X DOM 裁剪，`?no-bar` 去掉操作栏模拟按钮注入失效；`?new-web` 返回 `fixtures/tweet-new.html`，即新版 X 网页的结构）；其他页面请求一律拒绝。
 - **GIF 视频**：由 offscreen 里的 Worker 下载，`route` 拦不到 Worker 的请求。测试启动时用 `openssl` 临时生成自签证书，起一个本地 HTTPS 服务返回 `src/pipeline/__fixtures__` 的合成样本，再用 `--host-resolver-rules` 把 `video.twimg.com` 解析到它。证书只在临时目录里，不进仓库。
 
 ## 下载与文件名
