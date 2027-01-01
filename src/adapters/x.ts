@@ -5,20 +5,25 @@
 //   GIF 封面：https://pbs.twimg.com/tweet_video_thumb/<mediaId>.jpg
 //   普通视频是 blob: / amplify_video / ext_tw_video，不会命中。
 // 懒加载时 <video> 可能还没有 src，此时用 poster 推导 mp4 地址。
+//
+// X 同时在线两套网页（2027-01-01 实测，TECH-DESIGN 风险 R2），两套都要支持：
+//   旧版：元素带 data-testid，时间戳是 <a><time>
+//   新版：没有 data-testid 和 <time>，改用 data-engagement-action / data-slot / data-href；封面地址没有扩展名
 
 import type { Numbering } from '../core/messages';
 import type { GifSource } from '../core/types';
 
 const GIF_MP4_RE = /^https:\/\/video\.twimg\.com\/tweet_video\/([A-Za-z0-9_-]+)\.mp4(?:[?#]|$)/;
 const GIF_POSTER_RE =
-  /^https:\/\/pbs\.twimg\.com\/tweet_video_thumb\/([A-Za-z0-9_-]+)\.[a-z]+(?:[?#]|$)/;
+  /^https:\/\/pbs\.twimg\.com\/tweet_video_thumb\/([A-Za-z0-9_-]+)(?:\.[a-z]+)?(?:[?#]|$)/;
 const STATUS_HREF_RE = /^\/([A-Za-z0-9_]{1,15})\/status\/(\d+)(?:[/?#]|$)/;
 
-export const TWEET_SELECTOR = 'article[data-testid="tweet"]';
+/** 旧版推文带 data-testid="tweet"；新版 article 没有 data-testid */
+export const TWEET_SELECTOR = 'article[data-testid="tweet"], article:not([data-testid])';
 /** 推文底部操作栏（回复/转发/点赞/书签所在的那一排），用「含回复按钮」与其他 group 区分 */
 const ACTION_BAR_SELECTOR = '[role="group"]';
-const REPLY_SELECTOR = '[data-testid="reply"]';
-/** 被引用推文（quote tweet）的卡片，2026-11-11 实测（TECH-DESIGN 风险 R2） */
+const REPLY_SELECTOR = '[data-testid="reply"], [data-engagement-action="reply"]';
+/** 被引用推文（quote tweet）的卡片，新旧版都是它；新版卡片里还嵌着一个 article（TECH-DESIGN 风险 R2） */
 const QUOTE_SELECTOR = 'div[role="link"]';
 /** 大图浏览弹窗 */
 const MODAL_SELECTOR = '[role="dialog"][aria-modal="true"]';
@@ -64,6 +69,17 @@ const isInsideQuote = (el: Element, article: Element): boolean => {
   return quote !== null && article.contains(quote);
 };
 
+/**
+ * 元素所在的推文。新版引用卡片里嵌着一个 article，它不是独立的推文，取外层那条
+ */
+const tweetAt = (el: Element): Element | null => {
+  let article = el.closest(TWEET_SELECTOR);
+  for (let outer = article; outer; outer = outer.parentElement?.closest(TWEET_SELECTOR) ?? null) {
+    article = outer;
+  }
+  return article;
+};
+
 const isActionBar = (el: Element): boolean => el.querySelector(REPLY_SELECTOR) !== null;
 
 /** GIF 媒体去重后转成 GifSource，按 DOM 顺序 */
@@ -82,7 +98,36 @@ const toSources = (
   return result;
 };
 
-/** 取推文自己的作者与 ID：带 <time> 的那个 status 链接 */
+/** 新版播放器的覆盖层，与 <video> 同级；「来源」标注（别人的 status 链接）也在它里面 */
+const OVERLAY_SELECTOR = '[data-slot="xds-context-menu-trigger"]';
+/** 新版时间线里包着推文的那一层，data-href 是推文地址；详情页的焦点推文没有 */
+const TWEET_FRAME_SELECTOR = '[role="article"][data-href]';
+const PROFILE_HREF_RE = /^\/([A-Za-z0-9_]{1,15})$/;
+
+/**
+ * 新版推文的作者与 ID。不能直接取第一个 status 链接：GIF 的「来源」标注和正文里的推文链接都排在
+ * 时间戳前面。所以只认作者与推文头部一致的（头部的用户主页链接排在最前），且取最后一个：
+ * 正文可能链接到同一作者的另一条推文
+ */
+const newTweetMetaOf = (article: Element): { author: string; tweetId: string } | null => {
+  const frame = article.closest(TWEET_FRAME_SELECTOR);
+  const framed = parseStatusHref(frame?.getAttribute('data-href') ?? '');
+  if (framed) return framed;
+  const profile = [...article.querySelectorAll('a[href]')].find(
+    (a) => PROFILE_HREF_RE.test(a.getAttribute('href') ?? '') && !isInsideQuote(a, article),
+  );
+  const author = profile?.getAttribute('href')?.slice(1).toLowerCase();
+  if (!author) return null;
+  let own: { author: string; tweetId: string } | null = null;
+  for (const a of article.querySelectorAll('a[href*="/status/"]')) {
+    if (isInsideQuote(a, article) || a.closest(OVERLAY_SELECTOR)) continue;
+    const meta = parseStatusHref(a.getAttribute('href') ?? '');
+    if (meta?.author.toLowerCase() === author) own = meta;
+  }
+  return own;
+};
+
+/** 取推文自己的作者与 ID：旧版是带 <time> 的那个 status 链接，新版见 newTweetMetaOf */
 export const tweetMetaOf = (article: Element): { author: string; tweetId: string } | null => {
   for (const time of article.querySelectorAll('a[href*="/status/"] time')) {
     const a = time.closest('a');
@@ -90,7 +135,8 @@ export const tweetMetaOf = (article: Element): { author: string; tweetId: string
     const meta = parseStatusHref(a.getAttribute('href') ?? '');
     if (meta) return meta;
   }
-  return null;
+  // 旧版推文没有时间戳链接时（如广告）保持不识别
+  return article.hasAttribute('data-testid') ? null : newTweetMetaOf(article);
 };
 
 /** 找出这条推文自己的所有 GIF（不含引用推文里的），按 DOM 顺序 */
@@ -109,6 +155,8 @@ export const findActionBar = (article: Element): Element | null =>
 
 /** 时间线、详情页里的一条推文 → 挂载目标；不带 GIF 或找不到操作栏返回 null */
 export const tweetTarget = (article: Element): GifTarget | null => {
+  // 新版引用卡片里的 article 不是独立的推文
+  if (tweetAt(article) !== article) return null;
   const sources = findOwnGifs(article);
   if (sources.length === 0) return null;
   const actionBar = findActionBar(article);
@@ -151,12 +199,12 @@ export const targetOf = (container: Element, doc: Document, pathname: string): G
   return modal?.container === container ? modal : null;
 };
 
-/** GIF 播放器容器（2026-11-12 实测：X 在它上面拦截右键，浏览器菜单不出现，见 TECH-DESIGN 风险 R4） */
+/** 旧版 GIF 播放器容器（2026-11-12 实测：X 在它上面拦截右键，浏览器菜单不出现，见 TECH-DESIGN 风险 R4） */
 const PLAYER_SELECTOR = '[data-testid="videoComponent"]';
 
 /** 元素所在 GIF 播放器里的 <video>；不在 GIF 播放器里（普通视频、图片、文字）返回 null */
 export const gifPlayerAt = (el: Element): HTMLVideoElement | null => {
-  const player = el.closest(PLAYER_SELECTOR);
+  const player = el.closest(PLAYER_SELECTOR) ?? el.closest(OVERLAY_SELECTOR)?.parentElement;
   const video = player?.querySelector('video') ?? (el instanceof HTMLVideoElement ? el : null);
   if (!video) return null;
   return gifMediaIdFrom(video.getAttribute('src'), video.getAttribute('poster')) ? video : null;
@@ -164,6 +212,8 @@ export const gifPlayerAt = (el: Element): HTMLVideoElement | null => {
 
 /** 引用卡片里 GIF 的归属：卡片内 status 链接；拿不到时作者与推文 ID 留空，文件名回退到媒体 ID */
 const quoteMetaOf = (quote: Element): { author: string; tweetId: string } => {
+  const own = parseStatusHref(quote.getAttribute('data-href') ?? '');
+  if (own) return own;
   for (const a of quote.querySelectorAll('a[href*="/status/"]')) {
     const meta = parseStatusHref(a.getAttribute('href') ?? '');
     if (meta) return meta;
@@ -189,7 +239,7 @@ const numberingIn = (own: GifSource[], mediaId: string): Numbering | undefined =
  */
 export const gifsAt = (el: Element, pathname: string): GifsAtResult | null => {
   const video = gifPlayerAt(el);
-  const article = el.closest(TWEET_SELECTOR);
+  const article = tweetAt(el);
   if (video) {
     let meta: { author: string; tweetId: string } | null;
     /** 推文自己的全部 GIF，用于算序号；引用卡片里的 GIF 不带序号 */

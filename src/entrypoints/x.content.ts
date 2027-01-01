@@ -315,7 +315,7 @@ export default defineContentScript({
 
     /**
      * 浏览器右键菜单「保存为 GIF」（M2-5）：按最近一次右键的位置找 GIF，不依赖操作栏。
-     * 位置过期或丢失时，右键落在视频上的 srcUrl 也能直接定位 GIF（作者与推文 ID 未知，文件名用媒体 ID）
+     * 位置过期或丢失时，右键落在视频或 GIF 封面上的 srcUrl 也能直接定位 GIF（作者与推文 ID 未知，文件名用媒体 ID）
      */
     const saveFromContextMenu = (srcUrl?: string) => {
       const fresh =
@@ -325,7 +325,8 @@ export default defineContentScript({
       // 只存推文多个 GIF 中的一个时，文件名序号与按钮存全部时一致；srcUrl 回退时不知道序号
       const numbering = found?.numbering;
       if (!sources && srcUrl) {
-        const mediaId = gifMediaIdFrom(srcUrl, null);
+        // 新版 X 的 GIF 上盖着封面图，右键拿到的是封面地址
+        const mediaId = gifMediaIdFrom(srcUrl, srcUrl);
         if (mediaId) sources = [{ mediaId, mp4Url: mp4UrlFor(mediaId), author: '', tweetId: '' }];
       }
       if (!sources || sources.length === 0) {
