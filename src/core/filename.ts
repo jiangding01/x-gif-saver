@@ -1,6 +1,6 @@
 import { i18n } from '#i18n';
 import type { Numbering } from './messages';
-import type { GifSource, Settings } from './types';
+import type { JobSource, Settings } from './types';
 
 // 文件名模板渲染与校验（C6）。chrome.downloads 的 filename 是相对下载目录的路径，
 // 每一层都要能在 Windows / macOS / Linux 上落盘，否则 Chrome 会拒绝或退回 UUID 文件名。
@@ -71,7 +71,7 @@ const expand = (text: string, vars: Record<FilenameVar, string>): string =>
 export const renderFilename = (
   template: string,
   subfolder: string,
-  source: GifSource,
+  source: JobSource,
   index: number,
   total: number,
   now: Date = new Date(),

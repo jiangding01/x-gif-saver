@@ -8,7 +8,7 @@
 // 不需要知道 jobId；取消也按 requestId 整体取消。
 
 import type { JobError } from './errors';
-import type { FinalParams, GifSource, Job, JobStage } from './types';
+import type { FinalParams, Job, JobSource, JobStage } from './types';
 
 /**
  * 一组 GIF 在推文里的序号，用于文件名的 _N 后缀：indexes[i] 是 sources[i] 的序号（从 1 开始），
@@ -21,7 +21,7 @@ export type ToBackground =
       target: 'background';
       type: 'job:start';
       requestId: string;
-      sources: GifSource[];
+      sources: JobSource[];
       presetId?: string;
       /** 只覆盖这一次的体积上限（字节），其余参数仍用上面的预设（F-3） */
       targetBytes?: number;

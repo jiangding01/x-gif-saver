@@ -208,7 +208,7 @@ describe('targetOf（Q3-5 点击时只识别这一个容器）', () => {
   it('推文容器：与 tweetTarget 相同', () => {
     const article = mount(tweet(gifVideo('AAA')));
     expect(targetOf(article, document, '/home')).toEqual(tweetTarget(article));
-    expect(targetOf(article, document, '/home')?.sources[0]?.mediaId).toBe('AAA');
+    expect(targetOf(article, document, '/home')).toMatchObject({ sources: [{ mediaId: 'AAA' }] });
   });
 
   it('推文已被虚拟滚动摘掉：返回 null', () => {
@@ -221,7 +221,9 @@ describe('targetOf（Q3-5 点击时只识别这一个容器）', () => {
     mount(modal(gifVideo('MMM')));
     const dialog = document.querySelector('[role="dialog"]');
     if (!dialog) throw new Error('no dialog');
-    expect(targetOf(dialog, document, '/bob/status/222/video/1')?.sources[0]?.mediaId).toBe('MMM');
+    expect(targetOf(dialog, document, '/bob/status/222/video/1')).toMatchObject({
+      sources: [{ mediaId: 'MMM' }],
+    });
   });
 
   it('弹窗已换成别的、或地址栏已不是推文：返回 null', () => {

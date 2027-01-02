@@ -35,6 +35,16 @@
     "default": "默认",
     "manage": "管理预设…"
   },
+  "clip": {
+    "title": "截取 GIF",
+    "start": "起点",
+    "startHint": "视频画面同步跳转",
+    "back": "起点往前 1 秒",
+    "forward": "起点往后 1 秒",
+    "length": "时长",
+    "seconds": "$1 秒",
+    "save": "保存为 GIF"
+  },
   "preset": {
     "original": "原画",
     "balanced": "均衡",
@@ -66,9 +76,10 @@
   },
   "error": {
     "withDetail": "$1：$2",
-    "fetchFailed": "下载 GIF 视频失败",
+    "fetchFailed": "下载视频失败",
     "noH264": "当前浏览器不支持 H.264 解码",
     "unsupportedCodec": "不支持的视频编码",
+    "oldVideo": "早年的视频格式，暂不支持截取",
     "invalidVideo": "不是有效的视频文件",
     "parseFailed": "视频解析失败",
     "decodeFailed": "视频解码失败",

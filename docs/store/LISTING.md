@@ -29,13 +29,14 @@ Save GIFs from X (Twitter) as real .gif files in one click. Converted locally in
 X 会把上传的 GIF 转成 MP4 视频，网页上没有「保存为 GIF」。X GIF Saver 在推文操作栏加一个「存 GIF」按钮，点一下就在浏览器里把视频转回 GIF 并下载，可以直接当表情包用。
 
 【主要功能】
-• 一键保存：时间线、推文详情页、大图浏览里都有按钮，只在推文本身带 GIF 时出现，不会误存引用推文里的 GIF
+• 一键保存：时间线、推文详情页、大图浏览里都有按钮，只在推文本身带 GIF 或视频时出现，不会误存引用推文里的内容
 • 本地转换：逐帧解码，帧时长与原片一致；全局调色板 + 有序抖动 + 帧间差分，画质和体积兼顾
 • 转换预设：内置「原画 / 均衡 / 表情包」，可自定义尺寸、帧率、颜色数和体积上限
 • 体积上限：超出时自动降低颜色数、帧率、尺寸重新转换，压不下来会明确告诉你
 • 临时换预设：右键按钮弹出预设菜单，也可以直接选体积上限（0.5 / 1 / 2MB），只对这一次生效，不改默认设置
 • 文件名与文件夹：支持推文 ID、作者、日期变量和按作者分文件夹，输入时实时预览
 • 兜底入口：按钮不见了时，在 GIF 上右键用浏览器菜单「保存为 GIF」
+• 视频截取：普通视频也能截一段转成 GIF，选好起点和时长（3 / 5 / 10 秒）即可；直播回放和部分早年的视频不支持
 • 进度、取消、失败重试、防重复点击
 
 【隐私】
@@ -54,13 +55,14 @@ X 会把上传的 GIF 转成 MP4 视频，网页上没有「保存为 GIF」。X
 X turns uploaded GIFs into MP4 videos, so there's no "Save as GIF" on the web. X GIF Saver adds a Save GIF button to the tweet action bar. One click converts the video back into a GIF right in your browser and downloads it, ready to use as a reaction GIF.
 
 FEATURES
-• One-click save on the timeline, tweet pages and the media viewer. The button only shows up when the tweet itself has a GIF, so GIFs inside quoted tweets are never picked up by mistake
+• One-click save on the timeline, tweet pages and the media viewer. The button only shows up when the tweet itself has a GIF or a video, so media inside quoted tweets is never picked up by mistake
 • Local conversion: frame-accurate decoding with the original frame timing; global palette, ordered dithering and inter-frame diffing for a good balance of quality and size
 • Presets: Original, Balanced and Sticker built in, plus your own size, frame rate, colors and size limit
 • Size limit: if a GIF is too big, it is re-encoded with fewer colors, a lower frame rate and a smaller size. You're told if the limit still can't be met
 • Use another preset once: right-click the button to pick a preset or a size limit (0.5 / 1 / 2MB) for this download only, without changing your default
 • File names and folders: tweet ID, author and date variables, per-author folders, live preview while you type
 • Fallback: if the button is missing, right-click the GIF and choose "Save as GIF" from the browser menu
+• Clip videos: turn part of a regular video into a GIF. Pick a start and a length (3 / 5 / 10 seconds). Live replays and some early videos aren't supported
 • Progress, cancel, retry on failure, double-click protection
 
 PRIVACY
@@ -91,7 +93,7 @@ Not affiliated with or endorsed by X Corp.
 ### 单一用途（Single purpose）
 
 ```text
-Save GIFs from X (Twitter) as .gif files. X serves GIFs as MP4 videos; the extension adds a Save GIF button to tweets, converts the MP4 to a GIF locally in the browser, and downloads it.
+Save GIFs and short video clips from X (Twitter) as .gif files. X serves GIFs as MP4 videos; the extension adds a save button to tweets, converts the MP4, or a clip of up to 10 seconds from a regular video, to a GIF locally in the browser, and downloads it.
 ```
 
 ### 权限理由（Permission justification）
@@ -123,7 +125,7 @@ Stores the user's settings (conversion presets, save folder, file name template)
 主机权限（Host permission）
 
 ```text
-x.com and twitter.com: the content script finds tweets that contain a GIF, adds the Save GIF button and reads the tweet ID and author handle for the file name. video.twimg.com: downloads the MP4 file X serves for the GIF so it can be converted to a GIF locally. No other sites are accessed.
+x.com and twitter.com: the content scripts find tweets that contain a GIF or a video, add the save button, and read the tweet ID and author handle for the file name and the address of the video being clipped. video.twimg.com: downloads the MP4 file X serves for the GIF, or the segments of the video the user chose, so they can be converted to a GIF locally. No other sites are accessed.
 ```
 
 ### 远程代码（Remote code）

@@ -19,6 +19,8 @@ export type Demuxed = {
   height: number;
   /** VideoDecoder 的 description：avcC 盒去掉 8 字节盒头后的内容 */
   description: Uint8Array;
+  /** 首帧在容器时间轴上的时刻（微秒）：视频分段里是整条视频的绝对时间 */
+  startUs: number;
   /** 总时长（微秒），= 最后一帧显示结束时刻 */
   durationUs: number;
   /** 解码顺序（dts），喂 VideoDecoder 必须按这个顺序 */
@@ -63,7 +65,7 @@ export const demuxMp4 = (buffer: ArrayBuffer): Promise<Demuxed> =>
     /** 容器定义的播放时长（微秒）：单段 edit list 优先，其次 mdhd；0 表示没有 */
     let containerUs = 0;
     // 用类型断言初始化：header 只在回调里赋值，避免 TS 把它收窄成 null
-    let header = null as Omit<Demuxed, 'samples' | 'durationUs'> | null;
+    let header = null as Omit<Demuxed, 'samples' | 'durationUs' | 'startUs'> | null;
     let failed = false;
     const fail = (code: JobErrorCode, detail?: string) => {
       failed = true;
@@ -131,5 +133,6 @@ export const demuxMp4 = (buffer: ArrayBuffer): Promise<Demuxed> =>
     // 可变帧率且带 B 帧时，最后显示的帧拿到的是别的帧的时长（实测 X 的 GIF 多算 0.2s）。
     // 容器时长不晚于最后一帧开始（文件异常）时才退回该估算。ffprobe 的时长不可靠，不作为基准
     const durationUs = containerUs > lastUs ? containerUs : endUs;
-    resolve({ ...header, durationUs, samples });
+    const startUs = toUs(minCts, collected[0]?.timescale ?? 1);
+    resolve({ ...header, startUs, durationUs, samples });
   });

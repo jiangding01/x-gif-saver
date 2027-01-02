@@ -40,10 +40,26 @@ export type GifSource = {
   tweetId: string;
 };
 
+/** 在页面上识别出的普通视频，以及要截取的片段（F-11） */
+export type VideoSource = {
+  /** HLS 主播放列表，只接受 video.twimg.com 下的（adapters/xVideo.ts 的 parsePlaylistUrl） */
+  playlistUrl: string;
+  mediaId: string;
+  author: string;
+  tweetId: string;
+  startMs: number;
+  lengthMs: number;
+};
+
+/** 一次转换的来源：整个 GIF，或视频里的一段 */
+export type JobSource = GifSource | VideoSource;
+
+export const isVideoSource = (source: JobSource): source is VideoSource => 'playlistUrl' in source;
+
 /** 一次转换任务 */
 export type Job = {
   id: string;
-  source: GifSource;
+  source: JobSource;
   preset: Preset;
   /** 已渲染好的相对下载路径（不含扩展名冲突处理） */
   filename: string;

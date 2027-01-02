@@ -41,6 +41,22 @@ export const BUILTIN_PRESETS: Preset[] = [
   },
 ];
 
+/**
+ * 视频片段固定用这组参数（F-11），不在设置里出现：视频帧率高、时间长，
+ * 沿用 GIF 预设的原帧率会得到几十 MB 的文件（实测 30 秒 24fps 约 48MB）
+ */
+export const VIDEO_PRESET: Preset = {
+  id: 'video',
+  name: '视频片段',
+  builtin: true,
+  maxSide: 480,
+  fpsCap: 10,
+  colors: 256,
+  dither: 'bayer',
+  encoder: 'gifenc',
+  targetBytes: null,
+};
+
 export const DEFAULT_SETTINGS: Settings = {
   defaultPresetId: 'balanced',
   presets: BUILTIN_PRESETS,

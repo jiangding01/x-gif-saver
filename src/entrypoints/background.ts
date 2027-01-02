@@ -12,6 +12,7 @@
 import { i18n } from '#i18n';
 import { type Browser, browser, defineBackground, storage } from '#imports';
 import { normalizeSource } from '../adapters/x';
+import { VIDEO_PRESET } from '../core/defaults';
 import { createDownloadTracker, type PendingDownload } from '../core/downloadTracker';
 import { errorOf } from '../core/errors';
 import { ordinalOf, renderFilename } from '../core/filename';
@@ -22,7 +23,7 @@ import {
   type ToOffscreen,
 } from '../core/messages';
 import { resolvePreset, settingsItem } from '../core/settings';
-import type { FinalParams, GifSource, Job } from '../core/types';
+import { type FinalParams, isVideoSource, type Job, type JobSource } from '../core/types';
 
 type JobMeta = { tabId: number; filename: string; requestId: string; mediaId: string };
 type Persisted = {
@@ -245,7 +246,7 @@ export default defineBackground(() => {
           const tabId = sender.tab?.id;
           if (tabId === undefined) return;
           const { requestId } = msg;
-          // 只认媒体 ID，视频地址自己拼（Q2-5）；有一个不合法就整个请求判失败，一个都不派发
+          // GIF 只认媒体 ID、地址自己拼（Q2-5）；视频只认 video.twimg.com 的播放列表（F-11）。有一个不合法就整个请求判失败，一个都不派发
           const sources = msg.sources.map(normalizeSource);
           if (sources.some((s) => s === null)) {
             toTabId(tabId, {
@@ -261,7 +262,7 @@ export default defineBackground(() => {
             const base = resolvePreset(settings, msg.presetId);
             const preset =
               msg.targetBytes === undefined ? base : { ...base, targetBytes: msg.targetBytes };
-            for (const [i, source] of (sources as GifSource[]).entries()) {
+            for (const [i, source] of (sources as JobSource[]).entries()) {
               // 用户在 background 处理期间已取消：剩下的 GIF 不再开始
               if (cancelled.has(requestId)) return;
               // 序号按推文里的位置（重试只带失败项、右键只存其中一个时不从 1 重新编号）
@@ -269,7 +270,7 @@ export default defineBackground(() => {
               const job: Job = {
                 id: crypto.randomUUID(),
                 source,
-                preset,
+                preset: isVideoSource(source) ? VIDEO_PRESET : preset,
                 filename: renderFilename(
                   settings.filenameTemplate,
                   settings.subfolder,

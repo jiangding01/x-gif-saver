@@ -1,8 +1,9 @@
-import type { FinalParams, Job, JobStage } from '../core/types';
+import { type FinalParams, isVideoSource, type Job, type JobStage } from '../core/types';
 import { decodeFrames } from './decode';
 import { type Attempt, type EncodeParams, MAX_PASSES, pickBest, planShrink } from './degrade';
 import { demuxMp4, fetchMp4 } from './demux';
 import { ENCODERS, type EncodeInput, type FrameRGBA } from './encoders';
+import { fetchClip } from './hls';
 import { fitSize, planFrames, selectFrames } from './transform';
 
 export type RunResult = { bytes: Uint8Array; params: FinalParams };
@@ -11,6 +12,7 @@ export type OnProgress = (stage: JobStage, ratio: number) => void;
 /**
  * 一次转换的完整流水线（在 Worker 中运行）：
  *   M1-2 取源 + 拆封装：fetch(job.source.mp4Url) → mp4box 取轨道信息、avcC 与样本（demux.ts）
+ *        视频片段（F-11）只下载用到的分段，并把时间轴平移到片段起点（hls.ts）
  *   M1-3 解码 + 变换：VideoDecoder 逐帧解码（decode.ts）；按 preset.maxSide 缩放、按 preset.fpsCap 抽帧、
  *        timing.ts 计算帧延迟（transform.ts）；OffscreenCanvas 取 RGBA
  *   M1-4 编码：ENCODERS[preset.encoder].encode()
@@ -26,14 +28,19 @@ export const runJob = async (
   onProgress: OnProgress,
 ): Promise<RunResult> => {
   onProgress('fetching', 0);
-  const mp4 = await fetchMp4(job.source.mp4Url, signal);
+  const { source } = job;
+  const video = isVideoSource(source)
+    ? await fetchClip(source, signal, (ratio) => onProgress('fetching', ratio))
+    : await demuxMp4(await fetchMp4(source.mp4Url, signal));
   onProgress('fetching', 1);
   signal.throwIfAborted();
-  const video = await demuxMp4(mp4);
   onProgress('decoding', 0);
 
   const encoder = ENCODERS[job.preset.encoder];
-  const timestamps = video.samples.map((s) => s.timestampUs);
+  // 片段起点之前的帧（时间戳为负）和终点之后的帧只供解码引用，不进抽帧计划
+  const timestamps = video.samples
+    .map((s) => s.timestampUs)
+    .filter((t) => !isVideoSource(source) || (t >= 0 && t < video.durationUs));
 
   /** 按一组参数算出输出尺寸与抽帧计划；key 相同的两组参数编码结果相同 */
   const prepare = (p: EncodeParams) => {

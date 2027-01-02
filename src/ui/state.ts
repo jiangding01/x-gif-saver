@@ -5,7 +5,7 @@ import { i18n } from '#i18n';
 import { ordinalOf } from '../core/filename';
 import type { Numbering, ToContent } from '../core/messages';
 import { toMB } from '../core/presets';
-import type { FinalParams, GifSource, JobStage } from '../core/types';
+import type { FinalParams, JobSource, JobStage } from '../core/types';
 import { describeError } from './errorText';
 
 export type JobPhase = 'queued' | 'running' | 'done' | 'error';
@@ -29,7 +29,7 @@ export type Picked = { id: string; name: string } | { targetBytes: number };
 
 export type Task = {
   requestId: string;
-  sources: GifSource[];
+  sources: JobSource[];
   /** 本次在菜单里选的预设或体积上限：选了预设时完成提示带上它的名字，失败重试沿用 */
   picked?: Picked;
   /** mediaId → 状态 */
@@ -66,7 +66,9 @@ const makeView = (
   aria,
 });
 
-export const idleView = (): ButtonView => makeView('idle', 0, i18n.t('button.idle'));
+/** @param isVideo 普通视频的按钮：点击是截取片段，也没有右键预设 */
+export const idleView = (isVideo = false): ButtonView =>
+  makeView('idle', 0, isVideo ? i18n.t('clip.title') : i18n.t('button.idle'));
 
 /** 下载阶段在总进度里占的比例；解码与编码由编码器统一上报（两遍遍历，0–1 单调） */
 const FETCH_SHARE = 0.1;
@@ -97,7 +99,7 @@ export const overallRatio = (stage: JobStage, ratio: number): number => {
  */
 export const createTask = (
   requestId: string,
-  sources: GifSource[],
+  sources: JobSource[],
   picked?: Picked,
   numbering?: Numbering,
 ): Task => {
@@ -118,7 +120,7 @@ export const createTask = (
 };
 
 /** 按任务记下的序号，给其中一组 GIF（例如失败项）生成 job:start 消息里的 numbering */
-export const numberingFor = (task: Task, sources: GifSource[]): Numbering => ({
+export const numberingFor = (task: Task, sources: JobSource[]): Numbering => ({
   total: task.numbering.total,
   // 不属于本任务的 GIF 给 0：background 判为不合法，退回按顺序编号
   indexes: sources.map((s) => task.numbering.indexOf[s.mediaId] ?? 0),
@@ -185,7 +187,7 @@ export const isAwaitingSave = (task: Task): boolean =>
     .every((j) => j.phase === 'running' && j.stage === 'saving');
 
 /** 重试时只重跑失败的 GIF */
-export const failedSources = (task: Task): GifSource[] =>
+export const failedSources = (task: Task): JobSource[] =>
   task.sources.filter((s) => task.jobs.get(s.mediaId)?.phase === 'error');
 
 export const formatBytes = (bytes: number): string =>
@@ -234,8 +236,8 @@ const doneLabel = (jobs: JobState[], picked?: Picked): string => {
     : i18n.t('button.saved', [detail]);
 };
 
-export const viewOf = (task: Task | null): ButtonView => {
-  if (!task) return idleView();
+export const viewOf = (task: Task | null, isVideo = false): ButtonView => {
+  if (!task) return idleView(isVideo);
   const jobs = [...task.jobs.values()];
   if (jobs.every((j) => j.phase === 'done'))
     return makeView('done', 1, doneLabel(jobs, task.picked));

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { moveIndex, placeMenu, themeFor } from './presetMenu';
+import { placeMenu, themeFor } from './popover';
+import { moveIndex } from './presetMenu';
 
 const viewport = { width: 1200, height: 800 };
 const size = { width: 260, height: 300 };

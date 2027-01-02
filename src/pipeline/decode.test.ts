@@ -10,6 +10,7 @@ const video = (count: number): Demuxed => ({
   width: 480,
   height: 480,
   description: new Uint8Array([1]),
+  startUs: 0,
   durationUs: count * 100_000,
   samples: Array.from({ length: count }, (_, i) => ({
     data: new Uint8Array([i]),

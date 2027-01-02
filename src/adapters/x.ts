@@ -10,8 +10,10 @@
 //   旧版：元素带 data-testid，时间戳是 <a><time>
 //   新版：没有 data-testid 和 <time>，改用 data-engagement-action / data-slot / data-href；封面地址没有扩展名
 
+import { MAX_CLIP_MS } from '../core/clip';
 import type { Numbering } from '../core/messages';
-import type { GifSource } from '../core/types';
+import { type GifSource, isVideoSource, type JobSource, type VideoSource } from '../core/types';
+import { parsePlaylistUrl } from './xVideo';
 
 const GIF_MP4_RE = /^https:\/\/video\.twimg\.com\/tweet_video\/([A-Za-z0-9_-]+)\.mp4(?:[?#]|$)/;
 const GIF_POSTER_RE =
@@ -35,6 +37,25 @@ export type GifTarget = {
   sources: GifSource[];
 };
 
+/** 推文自己的一个普通视频 */
+export type OwnVideo = { el: HTMLVideoElement; mediaId: string; playlistUrl: string };
+
+/** 带普通视频、没有 GIF 的推文（F-11） */
+export type VideoTarget = {
+  container: Element;
+  actionBar: Element;
+  author: string;
+  tweetId: string;
+  videos: OwnVideo[];
+};
+
+export type Target = GifTarget | VideoTarget;
+
+export const isVideoTarget = (target: Target): target is VideoTarget => 'videos' in target;
+
+/** <video> → 播放列表地址；由内容脚本传入（adapters/xVideo.ts 的 askPlaylist） */
+export type PlaylistOf = (video: HTMLVideoElement) => string | null;
+
 export const mp4UrlFor = (mediaId: string): string =>
   `https://video.twimg.com/tweet_video/${mediaId}.mp4`;
 
@@ -44,9 +65,21 @@ const MEDIA_ID_RE = /^[A-Za-z0-9_-]+$/;
  * background 收到 content 传来的 GIF 后调用（Q2-5）：只认媒体 ID，视频地址由这里按 ID 重新拼，
  * 不使用 content 给的 mp4Url。媒体 ID 不合法（可能被拼进其他地址）返回 null
  */
-export const normalizeSource = (source: GifSource): GifSource | null =>
-  typeof source.mediaId === 'string' && MEDIA_ID_RE.test(source.mediaId)
+export const normalizeSource = (source: JobSource): JobSource | null => {
+  if (isVideoSource(source)) return normalizeVideo(source);
+  return typeof source.mediaId === 'string' && MEDIA_ID_RE.test(source.mediaId)
     ? { ...source, mp4Url: mp4UrlFor(source.mediaId) }
+    : null;
+};
+
+/** 视频地址带随机串，没法自己拼：只接受 video.twimg.com 的播放列表，且与媒体 ID 一致；时长不超过上限 */
+const normalizeVideo = (source: VideoSource): VideoSource | null =>
+  parsePlaylistUrl(source.playlistUrl) === source.mediaId &&
+  Number.isFinite(source.startMs) &&
+  source.startMs >= 0 &&
+  source.lengthMs > 0 &&
+  source.lengthMs <= MAX_CLIP_MS
+    ? source
     : null;
 
 /** 从 <video> 的 src / poster 解析 GIF 媒体 ID；不是 GIF 返回 null */
@@ -170,6 +203,12 @@ const modalGifs = (modal: Element, meta: { author: string; tweetId: string }): G
     meta,
   );
 
+/** 弹窗自己的操作栏：不在 article 里，也不是包住 article 的最外层 group */
+const modalActionBar = (modal: Element): Element | null =>
+  [...modal.querySelectorAll(ACTION_BAR_SELECTOR)].find(
+    (g) => g.closest('article') === null && g.querySelector('article') === null && isActionBar(g),
+  ) ?? null;
+
 /**
  * 大图浏览弹窗（/<author>/status/<id>/video/1）。实测 GIF 不在任何 article 里，
  * 而是在弹窗的媒体区；底部有一排独立的操作栏。作者与推文 ID 只能从地址栏取。
@@ -179,12 +218,9 @@ export const modalTarget = (doc: Document, pathname: string): GifTarget | null =
   if (!modal) return null;
   const meta = parseStatusHref(pathname);
   if (!meta) return null;
-  const outsideArticle = (el: Element) => el.closest('article') === null;
   const sources = modalGifs(modal, meta);
   if (sources.length === 0) return null;
-  const actionBar = [...modal.querySelectorAll(ACTION_BAR_SELECTOR)].find(
-    (g) => outsideArticle(g) && g.querySelector('article') === null && isActionBar(g),
-  );
+  const actionBar = modalActionBar(modal);
   return actionBar ? { container: modal, actionBar, sources } : null;
 };
 
@@ -192,11 +228,75 @@ export const modalTarget = (doc: Document, pathname: string): GifTarget | null =
  * 已知容器当前的目标（Q3-5）：点击、右键菜单只识别这一个容器，不扫全页。
  * 容器已离开文档（虚拟滚动摘掉）、或弹窗已换成别的（地址栏变了）时返回 null
  */
-export const targetOf = (container: Element, doc: Document, pathname: string): GifTarget | null => {
+export const targetOf = (
+  container: Element,
+  doc: Document,
+  pathname: string,
+  playlistOf: PlaylistOf = () => null,
+): Target | null => {
   if (!container.isConnected) return null;
-  if (container.matches(TWEET_SELECTOR)) return tweetTarget(container);
-  const modal = modalTarget(doc, pathname);
+  if (container.matches(TWEET_SELECTOR)) {
+    return tweetTarget(container) ?? tweetVideoTarget(container, playlistOf);
+  }
+  const modal = modalTarget(doc, pathname) ?? modalVideoTarget(doc, pathname, playlistOf);
   return modal?.container === container ? modal : null;
+};
+
+const toOwnVideos = (videos: Iterable<HTMLVideoElement>, playlistOf: PlaylistOf): OwnVideo[] => {
+  const result: OwnVideo[] = [];
+  for (const el of videos) {
+    const playlistUrl = playlistOf(el);
+    const mediaId = parsePlaylistUrl(playlistUrl);
+    if (playlistUrl && mediaId) result.push({ el, mediaId, playlistUrl });
+  }
+  return result;
+};
+
+/** 推文 → 普通视频目标。同时带 GIF 的推文仍走 tweetTarget，不会到这里 */
+export const tweetVideoTarget = (article: Element, playlistOf: PlaylistOf): VideoTarget | null => {
+  if (tweetAt(article) !== article) return null;
+  const own = [...article.querySelectorAll('video')].filter((v) => !isInsideQuote(v, article));
+  if (own.length === 0) return null;
+  const meta = tweetMetaOf(article);
+  const actionBar = findActionBar(article);
+  if (!meta || !actionBar) return null;
+  const videos = toOwnVideos(own, playlistOf);
+  return videos.length > 0 ? { container: article, actionBar, ...meta, videos } : null;
+};
+
+/** 大图浏览弹窗里的普通视频，结构与 GIF 相同（见 modalTarget） */
+export const modalVideoTarget = (
+  doc: Document,
+  pathname: string,
+  playlistOf: PlaylistOf,
+): VideoTarget | null => {
+  const modal = doc.querySelector(MODAL_SELECTOR);
+  const meta = parseStatusHref(pathname);
+  if (!modal || !meta) return null;
+  const actionBar = modalActionBar(modal);
+  if (!actionBar) return null;
+  const videos = toOwnVideos(
+    [...modal.querySelectorAll('video')].filter((v) => v.closest('article') === null),
+    playlistOf,
+  );
+  return videos.length > 0 ? { container: modal, actionBar, ...meta, videos } : null;
+};
+
+/**
+ * 推文有多个视频时用户想截的那个：正在播放的 → 最近播放过的（看完暂停在想要的画面再点按钮）→ 第一个
+ * @param playedAt 视频最近一次开始播放的时刻，没播放过返回 undefined
+ */
+export const activeVideo = (
+  videos: readonly OwnVideo[],
+  playedAt: (video: HTMLVideoElement) => number | undefined,
+): OwnVideo | undefined => {
+  const playing = videos.find((v) => !v.el.paused && !v.el.ended);
+  if (playing) return playing;
+  const last = (v: OwnVideo) => playedAt(v.el) ?? -1;
+  return videos.reduce<OwnVideo | undefined>(
+    (a, b) => (a && last(a) >= last(b) ? a : b),
+    undefined,
+  );
 };
 
 /** 旧版 GIF 播放器容器（2026-11-12 实测：X 在它上面拦截右键，浏览器菜单不出现，见 TECH-DESIGN 风险 R4） */
