@@ -92,8 +92,8 @@ describe('viewOf：单个 GIF', () => {
       viewOf(apply(task, error({ code: 'fetchFailed', detail: 'HTTP 404' }, 'A'))),
     ).toMatchObject({
       kind: 'error',
-      label: "Failed: Couldn't download the GIF video (HTTP 404) · click to retry",
-      status: "Failed: Couldn't download the GIF video (HTTP 404)",
+      label: "Failed: Couldn't download the video (HTTP 404) · click to retry",
+      status: "Failed: Couldn't download the video (HTTP 404)",
     });
     expect(viewOf(apply(task, done('A'), progress('A', 0.3))).kind).toBe('done');
   });

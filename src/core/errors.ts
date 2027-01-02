@@ -6,6 +6,7 @@ export const JOB_ERROR_CODES = [
   'fetchFailed',
   'noH264',
   'unsupportedCodec',
+  'oldVideo',
   'invalidVideo',
   'parseFailed',
   'decodeFailed',

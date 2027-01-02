@@ -35,6 +35,16 @@
     "default": "Default",
     "manage": "Manage presets…"
   },
+  "clip": {
+    "title": "Clip as GIF",
+    "start": "Start",
+    "startHint": "The video jumps along",
+    "back": "Start 1 second earlier",
+    "forward": "Start 1 second later",
+    "length": "Length",
+    "seconds": "$1 sec",
+    "save": "Save as GIF"
+  },
   "preset": {
     "original": "Original",
     "balanced": "Balanced",
@@ -66,9 +76,10 @@
   },
   "error": {
     "withDetail": "$1 ($2)",
-    "fetchFailed": "Couldn't download the GIF video",
+    "fetchFailed": "Couldn't download the video",
     "noH264": "This browser can't decode H.264 video",
     "unsupportedCodec": "Unsupported video format",
+    "oldVideo": "Older video format, clipping isn't supported yet",
     "invalidVideo": "Not a valid video file",
     "parseFailed": "Couldn't read the video",
     "decodeFailed": "Couldn't decode the video",

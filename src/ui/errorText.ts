@@ -7,6 +7,7 @@ const REASONS: Record<JobErrorCode, () => string> = {
   fetchFailed: () => i18n.t('error.fetchFailed'),
   noH264: () => i18n.t('error.noH264'),
   unsupportedCodec: () => i18n.t('error.unsupportedCodec'),
+  oldVideo: () => i18n.t('error.oldVideo'),
   invalidVideo: () => i18n.t('error.invalidVideo'),
   parseFailed: () => i18n.t('error.parseFailed'),
   decodeFailed: () => i18n.t('error.decodeFailed'),

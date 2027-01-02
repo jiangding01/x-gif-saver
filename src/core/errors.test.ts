@@ -29,7 +29,7 @@ describe('错误码', () => {
 
   it('翻译：有细节时跟在原因后面', () => {
     expect(describeError({ code: 'fetchFailed', detail: 'HTTP 404' })).toBe(
-      "Couldn't download the GIF video (HTTP 404)",
+      "Couldn't download the video (HTTP 404)",
     );
     expect(describeError({ code: 'cancelled' })).toBe('Cancelled');
     // 不认识的码（版本不一致）按未知错误显示
