@@ -13,7 +13,7 @@
 import { MAX_CLIP_MS } from '../core/clip';
 import type { Numbering } from '../core/messages';
 import { type GifSource, isVideoSource, type JobSource, type VideoSource } from '../core/types';
-import { parsePlaylistUrl } from './xVideo';
+import { parsePlaylistUrl, type VideoMedia } from './xVideo';
 
 const GIF_MP4_RE = /^https:\/\/video\.twimg\.com\/tweet_video\/([A-Za-z0-9_-]+)\.mp4(?:[?#]|$)/;
 const GIF_POSTER_RE =
@@ -38,9 +38,9 @@ export type GifTarget = {
 };
 
 /** 推文自己的一个普通视频 */
-export type OwnVideo = { el: HTMLVideoElement; mediaId: string; playlistUrl: string };
+export type OwnVideo = VideoMedia & { el: HTMLVideoElement };
 
-/** 带普通视频、没有 GIF 的推文（F-11） */
+/** 推文自己的普通视频（F-11）；同时带 GIF 时按钮走 GifTarget，视频从右键菜单截取 */
 export type VideoTarget = {
   container: Element;
   actionBar: Element;
@@ -53,8 +53,8 @@ export type Target = GifTarget | VideoTarget;
 
 export const isVideoTarget = (target: Target): target is VideoTarget => 'videos' in target;
 
-/** <video> → 播放列表地址；由内容脚本传入（adapters/xVideo.ts 的 askPlaylist） */
-export type PlaylistOf = (video: HTMLVideoElement) => string | null;
+/** <video> → 真实地址；由内容脚本传入（adapters/xVideo.ts 的 askMedia） */
+export type MediaOf = (video: HTMLVideoElement) => VideoMedia | null;
 
 export const mp4UrlFor = (mediaId: string): string =>
   `https://video.twimg.com/tweet_video/${mediaId}.mp4`;
@@ -232,35 +232,51 @@ export const targetOf = (
   container: Element,
   doc: Document,
   pathname: string,
-  playlistOf: PlaylistOf = () => null,
+  mediaOf: MediaOf = () => null,
 ): Target | null => {
   if (!container.isConnected) return null;
-  if (container.matches(TWEET_SELECTOR)) {
-    return tweetTarget(container) ?? tweetVideoTarget(container, playlistOf);
-  }
-  const modal = modalTarget(doc, pathname) ?? modalVideoTarget(doc, pathname, playlistOf);
+  const gifs = container.matches(TWEET_SELECTOR)
+    ? tweetTarget(container)
+    : modalTarget(doc, pathname);
+  return gifs?.container === container ? gifs : videoTargetOf(container, doc, pathname, mediaOf);
+};
+
+/** 只找容器里的普通视频，不管有没有 GIF：两种都有的推文从右键菜单截取视频 */
+export const videoTargetOf = (
+  container: Element,
+  doc: Document,
+  pathname: string,
+  mediaOf: MediaOf,
+): VideoTarget | null => {
+  if (!container.isConnected) return null;
+  if (container.matches(TWEET_SELECTOR)) return tweetVideoTarget(container, mediaOf);
+  const modal = modalVideoTarget(doc, pathname, mediaOf);
   return modal?.container === container ? modal : null;
 };
 
-const toOwnVideos = (videos: Iterable<HTMLVideoElement>, playlistOf: PlaylistOf): OwnVideo[] => {
+const toOwnVideos = (videos: Iterable<HTMLVideoElement>, mediaOf: MediaOf): OwnVideo[] => {
   const result: OwnVideo[] = [];
   for (const el of videos) {
-    const playlistUrl = playlistOf(el);
-    const mediaId = parsePlaylistUrl(playlistUrl);
-    if (playlistUrl && mediaId) result.push({ el, mediaId, playlistUrl });
+    if (gifMediaIdFrom(el.getAttribute('src'), el.getAttribute('poster'))) continue;
+    const media = mediaOf(el);
+    if (!media) continue;
+    // 同一个视频可能有两个 <video>（切换时的过渡），只留一个，优先留正在播放的
+    const same = result.find((v) => v.mediaId === media.mediaId);
+    if (!same) result.push({ el, ...media });
+    else if (same.el.paused && !el.paused) same.el = el;
   }
   return result;
 };
 
-/** 推文 → 普通视频目标。同时带 GIF 的推文仍走 tweetTarget，不会到这里 */
-export const tweetVideoTarget = (article: Element, playlistOf: PlaylistOf): VideoTarget | null => {
+/** 推文 → 普通视频目标；是否同时带 GIF 由调用方判断 */
+export const tweetVideoTarget = (article: Element, mediaOf: MediaOf): VideoTarget | null => {
   if (tweetAt(article) !== article) return null;
   const own = [...article.querySelectorAll('video')].filter((v) => !isInsideQuote(v, article));
   if (own.length === 0) return null;
   const meta = tweetMetaOf(article);
   const actionBar = findActionBar(article);
   if (!meta || !actionBar) return null;
-  const videos = toOwnVideos(own, playlistOf);
+  const videos = toOwnVideos(own, mediaOf);
   return videos.length > 0 ? { container: article, actionBar, ...meta, videos } : null;
 };
 
@@ -268,7 +284,7 @@ export const tweetVideoTarget = (article: Element, playlistOf: PlaylistOf): Vide
 export const modalVideoTarget = (
   doc: Document,
   pathname: string,
-  playlistOf: PlaylistOf,
+  mediaOf: MediaOf,
 ): VideoTarget | null => {
   const modal = doc.querySelector(MODAL_SELECTOR);
   const meta = parseStatusHref(pathname);
@@ -277,7 +293,7 @@ export const modalVideoTarget = (
   if (!actionBar) return null;
   const videos = toOwnVideos(
     [...modal.querySelectorAll('video')].filter((v) => v.closest('article') === null),
-    playlistOf,
+    mediaOf,
   );
   return videos.length > 0 ? { container: modal, actionBar, ...meta, videos } : null;
 };

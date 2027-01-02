@@ -7,7 +7,6 @@ import {
   createShadowRootUi,
   type ShadowRootContentScriptUi,
 } from '#imports';
-import { type ClipPanel, createClipPanel } from './clipPanel';
 import { MENU_STYLE } from './popover';
 import { createPresetMenu, type PresetMenu } from './presetMenu';
 import { type ButtonKind, type ButtonView, idleView } from './state';
@@ -118,7 +117,6 @@ type ButtonParts = {
   button: HTMLButtonElement;
   live: HTMLSpanElement;
   menu: PresetMenu;
-  clip: ClipPanel;
 };
 export type SaveButton = ShadowRootContentScriptUi<ButtonParts>;
 
@@ -166,8 +164,8 @@ export type ContextMenuHandler = (
   viaKeyboard: boolean,
 ) => boolean;
 
-/** 左键点击；普通视频用 clip 在按钮旁打开截取面板（F-11） */
-export type ClickHandler = (button: HTMLButtonElement, clip: ClipPanel) => void;
+/** 左键点击 */
+export type ClickHandler = () => void;
 
 /** 按钮 → 它的右键处理函数，供 requestMenuAt 查找 */
 const menuRequests = new WeakMap<Element, (e: Event) => void>();
@@ -224,24 +222,16 @@ export const createButtonUi = async (
       button.className = 'save';
       button.style.setProperty('--icon', `${look.size}px`);
       button.style.setProperty('--fg', look.color);
-      // 面板开着时点按钮：浏览器在 click 之前已把面板关掉，这次点击只当作关闭，不再打开
-      let dismissing = false;
-      button.addEventListener('pointerdown', () => {
-        dismissing = clip.isOpen();
-      });
       button.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
-        const skip = dismissing;
-        dismissing = false;
-        if (!skip) held.onClick?.(button, clip);
+        held.onClick?.();
       });
       const live = document.createElement('span');
       live.className = 'sr-only';
       live.setAttribute('aria-live', 'polite');
       container.append(style, button, live);
       const menu = createPresetMenu(container);
-      const clip = createClipPanel(container);
       const requestMenu = (e: Event) => {
         // 键盘触发的 contextmenu 没有指针类型（pointerType 为空）
         const viaKeyboard = !(e instanceof PointerEvent) || e.pointerType === '';
@@ -255,12 +245,11 @@ export const createButtonUi = async (
       button.addEventListener('keydown', (e) => {
         if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) requestMenu(e);
       });
-      return { button, live, menu, clip };
+      return { button, live, menu };
     },
     // 菜单开着时被移除也要注销它在 window 上的监听（见 PresetMenu.dispose）
     onRemove(parts) {
       parts?.menu.dispose();
-      parts?.clip.dispose();
     },
   });
   ui.mount();

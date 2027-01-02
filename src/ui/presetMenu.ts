@@ -1,5 +1,6 @@
 // 「存 GIF」按钮的右键预设菜单（ROADMAP M2-3）：选中的预设只用于这一次下载，不改默认。
 // 预设下面是几个体积上限（F-3）：点了就用默认预设转换，超出上限时自动压缩。
+// 推文里还有普通视频时，多一项「截取视频片段…」（F-11）。
 // 外壳（定位、主题、关闭）在 popover.ts。
 
 import { i18n } from '#i18n';
@@ -16,6 +17,8 @@ export type MenuHandlers = {
   onPick: (id: string) => void;
   onPickSize: (bytes: number) => void;
   onManage: () => void;
+  /** 推文里同时有普通视频时才有：打开截取弹窗 */
+  onClip?: () => void;
 };
 /** 键盘在菜单项之间移动：上下循环，Home / End 到两端；其他键返回 null */
 export const moveIndex = (current: number, key: string, count: number): number | null => {
@@ -49,7 +52,7 @@ export type PresetMenu = {
 
 /** 在按钮的 shadow 容器里建一个菜单（只建一次，每次打开时重填内容） */
 export const createPresetMenu = (container: HTMLElement): PresetMenu => {
-  const popover = createPopover(container, 'menu', i18n.t('menu.title'));
+  const popover = createPopover(container, i18n.t('menu.title'));
   const { root: menu, close, isOpen } = popover;
   const items = (): HTMLButtonElement[] => [
     ...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
@@ -137,14 +140,20 @@ export const createPresetMenu = (container: HTMLElement): PresetMenu => {
     }
     // 放在滚动区里：窗口很矮时固定住它会把预设列表挤没
     scroll.append(label, row);
-    const manage = el('button', 'item manage', i18n.t('menu.manage'));
-    manage.type = 'button';
-    manage.tabIndex = -1;
-    manage.setAttribute('role', 'menuitem');
-    manage.addEventListener('click', pick(handlers.onManage));
-    const sep = el('div', 'sep');
-    sep.setAttribute('role', 'separator');
-    body.append(el('div', 'menu-title', i18n.t('menu.title')), scroll, sep, manage);
+    body.append(el('div', 'menu-title', i18n.t('menu.title')), scroll);
+    /** 分隔线 + 一项打开别的界面的命令 */
+    const addCommand = (text: string, run: () => void) => {
+      const sep = el('div', 'sep');
+      sep.setAttribute('role', 'separator');
+      const button = el('button', 'item command', text);
+      button.type = 'button';
+      button.tabIndex = -1;
+      button.setAttribute('role', 'menuitem');
+      button.addEventListener('click', pick(run));
+      body.append(sep, button);
+    };
+    if (handlers.onClip) addCommand(i18n.t('menu.clip'), handlers.onClip);
+    addCommand(i18n.t('menu.manage'), handlers.onManage);
     popover.show(anchor, body);
 
     // 键盘打开：焦点落在默认预设上，可直接 Enter；鼠标打开：焦点放在菜单上，方向键从第一项开始

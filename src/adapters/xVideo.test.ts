@@ -2,12 +2,21 @@
 import { createElement } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { VideoSource } from '../core/types';
-import { activeVideo, normalizeSource, targetOf, tweetVideoTarget } from './x';
-import { answerPlaylistAsks, askPlaylist, parsePlaylistUrl, playlistFromReact } from './xVideo';
+import { activeVideo, normalizeSource, targetOf, tweetVideoTarget, videoTargetOf } from './x';
+import {
+  answerMediaAsks,
+  askMedia,
+  isOldVideo,
+  mediaFromReact,
+  parsePlaylistUrl,
+  pickPreview,
+} from './xVideo';
 
 const url = (id: string) => `https://video.twimg.com/amplify_video/${id}/pl/aB-c_1.m3u8?tag=14&v=x`;
+const mp4 = (id: string, size: string) =>
+  `https://video.twimg.com/amplify_video/${id}/vid/avc1/${size}/u-Of_1.mp4?tag=14`;
 type Fiber = { memoizedProps: unknown; return?: Fiber };
 const fiber = (props: unknown, depth: number): Fiber =>
   depth === 0 ? { memoizedProps: props } : { memoizedProps: {}, return: fiber(props, depth - 1) };
@@ -63,7 +72,7 @@ describe('normalizeSource：background 校验视频来源', () => {
     for (const patch of [
       { playlistUrl: 'https://evil.example/x.m3u8' },
       { mediaId: '456' },
-      { lengthMs: 10_001 },
+      { lengthMs: 30_001 },
       { lengthMs: 0 },
       { lengthMs: Number.NaN },
       { startMs: -1 },
@@ -74,38 +83,49 @@ describe('normalizeSource：background 校验视频来源', () => {
   });
 });
 
-describe('playlistFromReact', () => {
+describe('mediaFromReact', () => {
   const only = () => document.querySelector('video') as HTMLVideoElement;
 
   it('旧版：variants 里的 m3u8', () => {
     tweet(VIDEO);
-    const variants = [{ src: 'https://video.twimg.com/a.mp4' }, { src: url('1') }];
+    const variants = [
+      { src: 'https://video.twimg.com/a.mp4' },
+      { src: mp4('1', '480x600') },
+      { src: url('1') },
+    ];
     attach(only().parentElement?.parentElement, fiber({ variants }, 2));
-    expect(playlistFromReact(only())).toBe(url('1'));
+    expect(mediaFromReact(only())).toEqual({
+      playlistUrl: url('1'),
+      mp4Urls: [mp4('1', '480x600')],
+    });
   });
-  it('新版：content.mediaAssetUrl', () => {
+  it('新版：content.mediaAssetUrl，以及与 content 并列的 progressiveSrc', () => {
     tweet(VIDEO);
-    attach(only().parentElement, fiber({ content: { mediaAssetUrl: url('2') } }, 3));
-    expect(playlistFromReact(only())).toBe(url('2'));
+    const props = { content: { mediaAssetUrl: url('2') }, progressiveSrc: mp4('2', '1920x1080') };
+    attach(only().parentElement, fiber(props, 3));
+    expect(mediaFromReact(only())).toEqual({
+      playlistUrl: url('2'),
+      mp4Urls: [mp4('2', '1920x1080')],
+    });
   });
   it('封面里的媒体 ID 与数据不符（节点复用的旧数据）：不用', () => {
     tweet(VIDEO);
     only().setAttribute('poster', 'https://pbs.twimg.com/amplify_video_thumb/3/img/x.jpg');
     attach(only().parentElement, fiber({ content: { mediaAssetUrl: url('2') } }, 1));
-    expect(playlistFromReact(only())).toBeNull();
+    expect(mediaFromReact(only())).toBeNull();
   });
   it('没有 React 数据、没有播放列表（直播回放）：null', () => {
     tweet(VIDEO);
-    expect(playlistFromReact(only())).toBeNull();
+    expect(mediaFromReact(only())).toBeNull();
     attach(only().parentElement, fiber({ content: null, variants: [null] }, 1));
-    expect(playlistFromReact(only())).toBeNull();
+    expect(mediaFromReact(only())).toBeNull();
   });
 });
 
 const Player = (_: { content: { mediaAssetUrl: string } }) =>
   createElement('div', null, createElement('div', null, createElement('video')));
 
-describe('playlistFromReact：真实的 React 更新', () => {
+describe('mediaFromReact：真实的 React 更新', () => {
   it('同一个播放器组件连续换视频：总是拿到当前的地址，不是上一个的', () => {
     document.body.innerHTML = '<div id="root"></div>';
     const root = createRoot(document.getElementById('root') as HTMLElement);
@@ -118,53 +138,74 @@ describe('playlistFromReact：真实的 React 更新', () => {
           ]),
         ),
       );
-      expect(playlistFromReact(document.querySelector('video') as HTMLVideoElement)).toBe(url(id));
+      const video = document.querySelector('video') as HTMLVideoElement;
+      expect(mediaFromReact(video)?.playlistUrl).toBe(url(id));
     }
     root.unmount();
   });
 });
 
-describe('askPlaylist：隔离环境向页面环境要地址', () => {
+describe('askMedia：隔离环境向页面环境要地址', () => {
   it('没有脚本应答时为 null；应答后拿到地址；页面伪造的非法地址被丢弃', () => {
     tweet(VIDEO);
     const video = document.querySelector('video') as HTMLVideoElement;
-    attach(video.parentElement, fiber({ content: { mediaAssetUrl: url('5') } }, 1));
-    expect(askPlaylist(video)).toBeNull();
+    const props = { content: { mediaAssetUrl: url('5') }, progressiveSrc: mp4('5', '720x1280') };
+    attach(video.parentElement, fiber(props, 1));
+    expect(askMedia(video)).toBeNull();
     const forge = (e: Event) =>
       e.target?.dispatchEvent(
-        new CustomEvent('xgs:playlist', { detail: 'https://evil.example/x.m3u8' }),
+        new CustomEvent('xgs:media', {
+          detail: JSON.stringify({ playlistUrl: 'https://evil.example/x.m3u8', mp4Urls: [] }),
+        }),
       );
-    document.addEventListener('xgs:ask-playlist', forge, true);
-    expect(askPlaylist(video)).toBeNull();
-    document.removeEventListener('xgs:ask-playlist', forge, true);
-    answerPlaylistAsks(document);
-    expect(askPlaylist(video)).toBe(url('5'));
+    document.addEventListener('xgs:ask-media', forge, true);
+    expect(askMedia(video)).toBeNull();
+    document.removeEventListener('xgs:ask-media', forge, true);
+    answerMediaAsks(document);
+    expect(askMedia(video)).toEqual({
+      mediaId: '5',
+      playlistUrl: url('5'),
+      preview: { url: mp4('5', '720x1280'), width: 720, height: 1280 },
+    });
   });
 });
 
 describe('tweetVideoTarget / targetOf / activeVideo', () => {
-  const playlistOf = (v: HTMLVideoElement) => {
+  const mediaOf = (v: HTMLVideoElement) => {
     const id = /(\d+)$/.exec(v.getAttribute('src') ?? '')?.[1];
-    return id ? url(id) : null;
+    return id ? { mediaId: id, playlistUrl: url(id), preview: null } : null;
   };
 
   it('识别推文自己的视频，带作者与推文 ID', () => {
-    const target = tweetVideoTarget(tweet(VIDEO), playlistOf);
+    const target = tweetVideoTarget(tweet(VIDEO), mediaOf);
     expect(target).toMatchObject({ author: 'alice', tweetId: '111', videos: [{ mediaId: '1' }] });
   });
   it('引用推文里的视频不算；拿不到地址不算', () => {
-    expect(tweetVideoTarget(tweet('', `<div role="link">${VIDEO}</div>`), playlistOf)).toBeNull();
+    expect(tweetVideoTarget(tweet('', `<div role="link">${VIDEO}</div>`), mediaOf)).toBeNull();
     expect(tweetVideoTarget(tweet(VIDEO), () => null)).toBeNull();
   });
-  it('同时有 GIF 和视频：仍是 GIF 目标；不传 playlistOf 时不识别视频', () => {
+  it('同时有 GIF 和视频：仍是 GIF 目标；不传 mediaOf 时不识别视频', () => {
     const gif = '<video src="https://video.twimg.com/tweet_video/GGG.mp4"></video>';
-    expect(targetOf(tweet(VIDEO + gif), document, '/home', playlistOf)).toMatchObject({
+    expect(targetOf(tweet(VIDEO + gif), document, '/home', mediaOf)).toMatchObject({
       sources: [{ mediaId: 'GGG' }],
     });
     expect(targetOf(tweet(VIDEO), document, '/home')).toBeNull();
+    // 视频另有入口（右键菜单）：只列普通视频，不含 GIF
+    expect(
+      videoTargetOf(tweet(VIDEO + gif), document, '/home', () =>
+        mediaOf(allVideos()[0] as HTMLVideoElement),
+      )?.videos,
+    ).toHaveLength(1);
+    expect(videoTargetOf(tweet(gif), document, '/home', mediaOf)).toBeNull();
+  });
+  it('同一个视频有两个 <video>（切换时的过渡）：只算一个，留正在播放的', () => {
+    const article = tweet(VIDEO + VIDEO);
+    expect(tweetVideoTarget(article, mediaOf)?.videos).toHaveLength(1);
+    Object.defineProperty(allVideos()[1], 'paused', { value: false });
+    expect(tweetVideoTarget(article, mediaOf)?.videos.map((v) => v.el)).toEqual([allVideos()[1]]);
   });
   it('多个视频：取正在播放的 → 最近播放过的 → 第一个', () => {
-    const target = tweetVideoTarget(tweet(VIDEO + VIDEO.replace('/1', '/2')), playlistOf);
+    const target = tweetVideoTarget(tweet(VIDEO + VIDEO.replace('/1', '/2')), mediaOf);
     const videos = target?.videos ?? [];
     const never = () => undefined;
     expect(activeVideo(videos, never)?.mediaId).toBe('1');
@@ -174,5 +215,41 @@ describe('tweetVideoTarget / targetOf / activeVideo', () => {
     expect(activeVideo(videos, (v) => played.get(v))?.mediaId).toBe('2');
     Object.defineProperty(allVideos()[0], 'paused', { value: false });
     expect(activeVideo(videos, (v) => played.get(v))?.mediaId).toBe('1');
+  });
+});
+
+describe('pickPreview：弹窗预览用哪一档', () => {
+  it('取最长边不低于 600 的最小一档；都不够取最大的；竖版按高算', () => {
+    const urls = ['1280x720', '480x270', '640x360'].map((s) => mp4('1', s));
+    expect(pickPreview(urls, '1')).toEqual({ url: mp4('1', '640x360'), width: 640, height: 360 });
+    expect(pickPreview([mp4('1', '320x180'), mp4('1', '480x270')], '1')?.width).toBe(480);
+    expect(pickPreview([mp4('1', '320x568'), mp4('1', '480x852')], '1')?.height).toBe(852);
+  });
+  it('ext_tw_video 与早年没有编码目录的地址也认', () => {
+    const old = 'https://video.twimg.com/ext_tw_video/9/pu/vid/640x360/x.mp4';
+    expect(pickPreview([old], '9')?.url).toBe(old);
+  });
+  it('别的视频、别的域名、不是字符串的都不要', () => {
+    const bad = [mp4('2', '640x360'), 'https://evil.example/vid/640x360/x.mp4', null, 1];
+    expect(pickPreview(bad, '1')).toBeNull();
+  });
+});
+
+describe('isOldVideo', () => {
+  const master = '#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=480x270\n/amplify_video/1/pl/a.m3u8\n';
+  const respond = (media: string) =>
+    vi.stubGlobal('fetch', async (u: string) => new Response(u === url('1') ? master : media));
+  const check = () => isOldVideo(url('1'), new AbortController().signal);
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('TS 分段是早年的格式；fMP4 不是；查不到时当作支持', async () => {
+    respond('#EXTM3U\n#EXTINF:3.0,\n/a.ts\n');
+    expect(await check()).toBe(true);
+    respond('#EXTM3U\n#EXT-X-MAP:URI="/i.mp4"\n#EXTINF:3.0,\n/a.m4s\n');
+    expect(await check()).toBe(false);
+    vi.stubGlobal('fetch', async () => {
+      throw new TypeError('offline');
+    });
+    expect(await check()).toBe(false);
   });
 });
