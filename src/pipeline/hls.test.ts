@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { parseMaster, parseMedia, pickVariant } from '../core/playlist';
 import type { VideoSource } from '../core/types';
 import { demuxMp4 } from './demux';
-import { fetchClip, parseMaster, parseMedia, pickVariant, selectSegments } from './hls';
+import { fetchClip, selectSegments } from './hls';
 
 const BASE = 'https://video.twimg.com/amplify_video/123';
 const MASTER_URL = `${BASE}/pl/master.m3u8?tag=14`;

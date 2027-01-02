@@ -23,19 +23,55 @@ let downloadDir: string;
 let videoServer: Server;
 /** 为 true 时视频服务返回 500，模拟下载源视频失败 */
 let videoDown = false;
+/** 为 true 时截取弹窗的预览视频加载失败 */
+let previewDown = false;
 /** 视频服务收到的普通视频请求（文件名），用来确认只下载了片段用到的分段 */
 let clipRequests: string[] = [];
 
-const CLIP_PATH = '/amplify_video/2139000000000000001';
+/** 两个普通视频，内容相同、ID 不同 */
+const CLIP_ID = '2139000000000000001';
+const SECOND_CLIP_ID = '2139000000000000002';
+const CLIP_PATH_RE = /^\/amplify_video\/213900000000000000[12]\//;
+const clipUrls = (id: string) => ({
+  playlist: `https://video.twimg.com/amplify_video/${id}/pl/master.m3u8?tag=14&v=abc`,
+  mp4: `https://video.twimg.com/amplify_video/${id}/vid/avc1/480x270/full.mp4?tag=14`,
+});
 /** 实际只有 480 这一档有文件：选错档会 404，用例失败 */
-const MASTER = `#EXTM3U
+const masterOf = (dir: string) => `#EXTM3U
 #EXT-X-STREAM-INF:BANDWIDTH=256000,RESOLUTION=320x180,CODECS="mp4a.40.2,avc1.4D401E"
-${CLIP_PATH}/pl/avc1/320x180/media.m3u8
+${dir}pl/avc1/320x180/media.m3u8
 #EXT-X-STREAM-INF:BANDWIDTH=2176000,RESOLUTION=1280x720,CODECS="mp4a.40.2,avc1.640020"
-${CLIP_PATH}/pl/avc1/1280x720/media.m3u8
+${dir}pl/avc1/1280x720/media.m3u8
 #EXT-X-STREAM-INF:BANDWIDTH=832000,RESOLUTION=480x270,CODECS="mp4a.40.2,avc1.64001E"
-${CLIP_PATH}/pl/avc1/480x270/media.m3u8
+${dir}pl/avc1/480x270/media.m3u8
 `;
+
+type Reply = { status: number; headers: Record<string, string>; body: Buffer };
+
+/** 普通视频的应答：播放列表、分段，以及弹窗预览用的 MP4。MP4 按 Range 返回一部分，否则 <video> 不能跳转 */
+const replyClip = async (pathname: string, range?: string): Promise<Reply> => {
+  const dir = CLIP_PATH_RE.exec(pathname)?.[0] as string;
+  const reply = (status: number, body = Buffer.alloc(0), headers = {}): Reply => ({
+    status,
+    headers: { 'access-control-allow-origin': '*', ...headers },
+    body,
+  });
+  const name = path.basename(pathname);
+  if (name === 'master.m3u8') return reply(200, Buffer.from(masterOf(dir)));
+  const isMp4 = pathname === `${dir}vid/avc1/480x270/full.mp4`;
+  if (!isMp4 && pathname !== `${dir}pl/avc1/480x270/${name}`) return reply(404);
+  const file = await readFile(path.join(CLIP_DIR, name)).catch(() => null);
+  if (!file) return reply(404);
+  const m = /^bytes=(\d+)-(\d*)$/.exec(range ?? '');
+  if (!isMp4 || !m) return reply(200, file);
+  const from = Number(m[1]);
+  const to = m[2] ? Math.min(Number(m[2]), file.length - 1) : file.length - 1;
+  return reply(206, file.subarray(from, to + 1), {
+    'content-type': 'video/mp4',
+    'accept-ranges': 'bytes',
+    'content-range': `bytes ${from}-${to}/${file.length}`,
+  });
+};
 
 /**
  * 本地假冒 video.twimg.com：GIF 视频由 offscreen 里的 Worker 下载，Playwright 的 route 拦不到 Worker 的请求，
@@ -66,24 +102,15 @@ const startVideoServer = async (dir: string): Promise<number> => {
     { key: await readFile(key), cert: await readFile(cert) },
     (req, res) => {
       const pathname = (req.url ?? '').split('?')[0] as string;
-      const clip = pathname.startsWith(CLIP_PATH) ? path.basename(pathname) : null;
-      if (clip) {
+      if (CLIP_PATH_RE.test(pathname)) {
         if (videoDown) {
           res.writeHead(500, { 'access-control-allow-origin': '*' }).end();
           return;
         }
-        clipRequests.push(clip);
-        const isMaster = clip === 'master.m3u8';
-        const found = isMaster || pathname === `${CLIP_PATH}/pl/avc1/480x270/${clip}`;
-        const send = (status: number, body?: string | Buffer) =>
-          res.writeHead(status, { 'access-control-allow-origin': '*' }).end(body);
-        if (!found) send(404);
-        else if (isMaster) send(200, MASTER);
-        else
-          readFile(path.join(CLIP_DIR, clip)).then(
-            (body) => send(200, body),
-            () => send(404),
-          );
+        clipRequests.push(path.basename(pathname));
+        replyClip(pathname).then(({ status, headers, body }) =>
+          res.writeHead(status, headers).end(body),
+        );
         return;
       }
       if (!/^\/tweet_video\/[\w-]+\.mp4/.test(req.url ?? '')) {
@@ -136,22 +163,46 @@ test.beforeAll(async ({}, testInfo) => {
   }
   const html = await readFile(path.join(import.meta.dirname, 'fixtures/tweet.html'), 'utf8');
   const newHtml = await readFile(path.join(import.meta.dirname, 'fixtures/tweet-new.html'), 'utf8');
-  /** ?video：把样本页的 GIF 换成普通视频，React 数据的位置按两版网页实测 */
-  const toVideo = (page: string, isNew: boolean) =>
-    page.replace(
-      /<video[\s\S]*?<\/video>/,
-      `<div><video muted poster="https://pbs.twimg.com/media/E2ECOVER.jpg"></video></div>
+  /** 一个普通视频的播放器。React 数据的位置按两版网页实测 */
+  const player = (id: string, isNew: boolean) => {
+    const { playlist, mp4 } = clipUrls(id);
+    const props = isNew
+      ? { content: { mediaAssetUrl: playlist }, progressiveSrc: mp4 }
+      : {
+          variants: [
+            { src: mp4, type: 'video/mp4' },
+            { src: playlist, type: 'application/x-mpegURL' },
+          ],
+        };
+    return `<div><div><video id="v${id}" muted poster="https://pbs.twimg.com/media/E2ECOVER.jpg"></video></div></div>
       <script>
         (async () => {
-          const playlist = 'https://video.twimg.com${CLIP_PATH}/pl/master.m3u8?tag=14&v=abc';
-          const video = document.querySelector('video');
           const wrap = (props, depth) => (depth ? { memoizedProps: {}, return: wrap(props, depth - 1) } : { memoizedProps: props });
-          if (${isNew}) video.parentElement.__reactFiber$e2e = wrap({ content: { mediaAssetUrl: playlist } }, 3);
-          else video.parentElement.parentElement.__reactFiber$e2e = wrap({ variants: [{ src: playlist, type: 'application/x-mpegURL' }] }, 2);
+          const video = document.getElementById('v${id}');
+          const el = ${isNew} ? video.parentElement : video.parentElement.parentElement;
+          el.__reactFiber$e2e = wrap(${JSON.stringify(props)}, ${isNew ? 3 : 2});
           video.src = URL.createObjectURL(await (await fetch('/full.mp4')).blob());
         })();
-      </script>`,
-    );
+      </script>`;
+  };
+  /**
+   * ?video：把样本页的 GIF 换成普通视频；?video=two：两个普通视频；?video=mixed：GIF 后面再加一个普通视频。
+   * 页面还会记下收到的点击和按键（body 的 data-seen），用来确认弹窗里的操作没有传给 X
+   */
+  const toVideo = (page: string, isNew: boolean, kind: string) =>
+    page
+      .replace(/<video[\s\S]*?<\/video>/, (gif) =>
+        kind === 'mixed'
+          ? `${gif}${player(CLIP_ID, isNew)}`
+          : player(CLIP_ID, isNew) + (kind === 'two' ? player(SECOND_CLIP_ID, isNew) : ''),
+      )
+      .replace(
+        '</body>',
+        `<script>
+          for (const type of ['click', 'pointerdown', 'keydown', 'wheel'])
+            document.addEventListener(type, () => { document.body.dataset.seen = (document.body.dataset.seen ?? '') + type + ' '; });
+        </script></body>`,
+      );
   const clipMp4 = await readFile(path.join(CLIP_DIR, 'full.mp4'));
   await context.route('**/*', async (route) => {
     const url = new URL(route.request().url());
@@ -163,7 +214,8 @@ test.beforeAll(async ({}, testInfo) => {
       }
       const isNew = url.searchParams.has('new-web');
       if (url.searchParams.has('video')) {
-        const video = toVideo(isNew ? newHtml : html, isNew);
+        const kind = url.searchParams.get('video') ?? '';
+        const video = toVideo(isNew ? newHtml : html, isNew, kind);
         return route.fulfill({ contentType: 'text/html; charset=utf-8', body: video });
       }
       const body = url.searchParams.has('new-web')
@@ -174,6 +226,11 @@ test.beforeAll(async ({}, testInfo) => {
       return route.fulfill({ contentType: 'text/html; charset=utf-8', body });
     }
     if (['chrome-extension:', 'blob:', 'data:'].includes(url.protocol)) return route.continue();
+    // 截取弹窗由页面直接加载视频。不能放行到本地服务：Chromium 不许网页访问本机地址
+    if (url.hostname === 'video.twimg.com' && CLIP_PATH_RE.test(url.pathname)) {
+      if (previewDown && url.pathname.endsWith('.mp4')) return route.abort();
+      return route.fulfill(await replyClip(url.pathname, route.request().headers().range));
+    }
     return route.abort();
   });
 });
@@ -415,43 +472,90 @@ test('新版 X 网页：右键 GIF 不弹 X 自己的菜单，点「保存为 GI
   await page.close();
 });
 
+/** 截取弹窗：挂在 body 下，不在按钮里 */
+const clipDialogOf = async (page: Page) => {
+  const dialog = page.locator('xgs-clip-dialog dialog');
+  return {
+    dialog,
+    start: dialog.getByRole('textbox', { name: await t('clip.start') }),
+    end: dialog.getByRole('textbox', { name: await t('clip.end') }),
+    save: dialog.getByRole('button', { name: await t('clip.save') }),
+    length: async (seconds: number) =>
+      dialog.getByRole('button', { name: await t('clip.seconds', [String(seconds)]), exact: true }),
+    /** 弹窗里的预览播放器（不是顶部的缩略图） */
+    preview: () =>
+      dialog.locator('.stage > video').evaluate((el) => {
+        const video = el as HTMLVideoElement;
+        return { paused: video.paused, muted: video.muted, time: video.currentTime };
+      }),
+  };
+};
+const secondsOf = (text: string) => {
+  const [m, s] = text.split(':').map(Number);
+  return (m as number) * 60 + (s as number);
+};
+const pageVideo = (page: Page) =>
+  page.evaluate(() => {
+    const video = document.querySelector('video[id]') as HTMLVideoElement;
+    return { paused: video.paused, time: video.currentTime };
+  });
+
 for (const [name, query] of [
   ['旧版', '?video'],
   ['新版', '?video&new-web'],
 ] as const) {
-  test(`${name}网页的普通视频：在面板里选起点和时长，只转这一段`, async () => {
+  test(`${name}网页的普通视频：在弹窗里拖动、输入选片段并预览，只转这一段`, async () => {
     const page = await openTweet(query);
-    const host = page.locator('xgs-save-button');
-    const button = host.locator('button.save');
+    const button = page.locator('xgs-save-button button.save');
     await expect(button).toHaveAttribute('aria-label', await t('clip.title'));
-    // 播到第 4 秒再点：起点是当前画面，且视频被暂停
+    // 播到第 4 秒再点：起点是当前画面，且原视频被暂停
     await page.evaluate(async () => {
-      const video = document.querySelector('video') as HTMLVideoElement;
+      const video = document.querySelector('video[id]') as HTMLVideoElement;
       if (video.readyState < 2) await new Promise((r) => video.addEventListener('loadeddata', r));
       video.currentTime = 4;
       await new Promise((r) => video.addEventListener('seeked', r, { once: true }));
       await video.play();
     });
-    clipRequests = [];
     await button.click();
-    const panel = host.getByRole('dialog');
-    await expect(panel).toBeVisible();
-    const videoState = () =>
-      page.evaluate(() => {
-        const video = document.querySelector('video') as HTMLVideoElement;
-        return { paused: video.paused, time: video.currentTime };
-      });
-    const opened = await videoState();
+    const clip = await clipDialogOf(page);
+    await expect(clip.dialog).toBeVisible();
+    await expect(clip.save).toBeEnabled();
+    const opened = await pageVideo(page);
     expect(opened.paused).toBe(true);
-    // 起点往后 1 秒，视频跟着跳
-    await panel.getByRole('button', { name: await t('clip.forward') }).click();
-    const stepped = await videoState();
-    expect(stepped.time).toBeCloseTo(opened.time + 1, 1);
-    await panel.getByRole('button', { name: await t('clip.seconds', ['3']), exact: true }).click();
-    await panel.getByRole('button', { name: new RegExp(`^${await t('clip.save')}`) }).click();
-    await expect(panel).toBeHidden();
-    // 原来在播放，关掉面板后继续播
-    await expect.poll(async () => (await videoState()).paused).toBe(false);
+    expect(Math.abs(secondsOf(await clip.start.inputValue()) - opened.time)).toBeLessThan(0.06);
+
+    // 起点手柄往左拖：起点提前、终点不变，预览自动从新起点循环播放
+    const endBefore = await clip.end.inputValue();
+    const handle = clip.dialog.getByRole('slider', { name: await t('clip.start') });
+    const box = await handle.boundingBox();
+    if (!box) throw new Error('找不到起点手柄');
+    await page.mouse.move(box.x + 7, box.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(box.x - 60, box.y + 20, { steps: 4 });
+    expect((await clip.preview()).paused).toBe(true);
+    await page.mouse.up();
+    const dragged = secondsOf(await clip.start.inputValue());
+    expect(dragged).toBeLessThan(opened.time - 0.5);
+    expect(await clip.end.inputValue()).toBe(endBefore);
+    await expect.poll(async () => (await clip.preview()).paused).toBe(false);
+
+    await clip.start.fill('5');
+    await clip.start.press('Enter');
+    await (await clip.length(3)).click();
+    await expect(clip.start).toHaveValue('0:05.0');
+    await expect(clip.end).toHaveValue('0:08.0');
+    // 循环预览：静音播放，播过终点回到起点
+    await expect.poll(async () => (await clip.preview()).time).toBeGreaterThan(7);
+    await expect.poll(async () => (await clip.preview()).time).toBeLessThan(6.5);
+    const looping = await clip.preview();
+    expect(looping.time).toBeGreaterThan(4.9);
+    expect(looping.muted).toBe(true);
+
+    clipRequests = [];
+    await clip.save.click();
+    await expect(clip.dialog).toHaveCount(0);
+    // 原来在播放，关掉弹窗后继续播
+    await expect.poll(async () => (await pageVideo(page)).paused).toBe(false);
 
     await expect(button).toHaveAttribute('data-kind', 'done', { timeout: 45_000 });
     const file = await latestDownload();
@@ -460,55 +564,169 @@ for (const [name, query] of [
     const gif = await inspectClip(page, file.bytes);
     expect(Math.abs(gif.durationMs - 3000)).toBeLessThanOrEqual(20);
     expect(gif.count).toBe(30);
-    expect(Math.abs(gif.startSec - stepped.time)).toBeLessThan(0.25);
-    // 起点约 5 秒、长 3 秒：只用到第 2、3 段，首尾两段不下载
+    expect(Math.abs(gif.startSec - 5)).toBeLessThan(0.25);
+    // 起点 5 秒、长 3 秒：只用到第 2、3 段，首尾两段不下载
     expect(clipRequests.filter((f) => f.endsWith('.m4s')).sort()).toEqual(['1.m4s', '2.m4s']);
     await page.close();
   });
 }
 
-test('普通视频失败后再点：面板停在上次的片段，可以直接重试', async () => {
+test('普通视频失败后再点：弹窗停在上次的片段，可以直接重试', async () => {
   const page = await openTweet('?video');
-  const host = page.locator('xgs-save-button');
-  const button = host.locator('button.save');
-  const panel = host.getByRole('dialog');
-  const save = panel.getByRole('button', { name: new RegExp(`^${await t('clip.save')}`) });
+  const button = page.locator('xgs-save-button button.save');
+  const clip = await clipDialogOf(page);
+  await button.click();
+  await expect(clip.save).toBeEnabled();
+  await clip.start.fill('1.5');
+  await clip.start.press('Enter');
+  await (await clip.length(3)).click();
   videoDown = true;
   try {
-    await button.click();
-    await panel.getByRole('button', { name: await t('clip.forward') }).click();
-    await panel.getByRole('button', { name: await t('clip.seconds', ['3']), exact: true }).click();
-    await expect(save).toContainText('0:01 – 0:04');
-    await save.click();
+    await clip.save.click();
     await expect(button).toHaveAttribute('data-kind', 'error', { timeout: 45_000 });
   } finally {
     videoDown = false;
   }
   await page.waitForTimeout(600);
   await button.click();
-  await expect(save).toContainText('0:01 – 0:04');
-  await save.click();
+  await expect(clip.start).toHaveValue('0:01.5');
+  await expect(clip.end).toHaveValue('0:04.5');
+  await clip.save.click();
   await expect(button).toHaveAttribute('data-kind', 'done', { timeout: 45_000 });
   await page.close();
 });
 
-test('普通视频面板：再点按钮或按 Esc 关闭，不开始转换', async () => {
+test('截取弹窗：三种关闭方式都不开始转换，里面的操作不传给页面', async () => {
   const page = await openTweet('?video');
-  const host = page.locator('xgs-save-button');
-  const button = host.locator('button.save');
-  const panel = host.getByRole('dialog');
-  await button.click();
-  await expect(panel).toBeVisible();
-  // 距上次点击不足 500ms 会被当成双击忽略，等过去才能测出「关掉又打开」
-  await page.waitForTimeout(600);
-  await button.click();
-  await expect(panel).toBeHidden();
-  await page.waitForTimeout(600);
-  await button.click();
-  await expect(panel).toBeVisible();
+  const button = page.locator('xgs-save-button button.save');
+  const clip = await clipDialogOf(page);
+  const reopen = async () => {
+    // 距上次点击不足 500ms 会被当成双击忽略
+    await page.waitForTimeout(600);
+    await button.click();
+    await expect(clip.save).toBeEnabled();
+    // 点按钮本身的 pointerdown 会传给页面，从这里开始重新记
+    await page.evaluate(() => delete document.body.dataset.seen);
+  };
+  const expectClosedQuietly = async () => {
+    await expect(clip.dialog).toHaveCount(0);
+    await expect(page.locator('body')).not.toHaveAttribute('data-seen', /./);
+  };
+  await reopen();
+  await clip.dialog.getByRole('heading').click();
+  await clip.start.click();
+  await page.keyboard.type('j?');
+  await page.mouse.wheel(0, 200);
+  // 从弹窗里按下、拖到遮罩上松手：不关闭
+  await page.mouse.down();
+  await page.mouse.move(5, 5);
+  await page.mouse.up();
+  await expect(clip.dialog).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(panel).toBeHidden();
+  await expectClosedQuietly();
+  // 焦点回到按钮
+  expect(await page.evaluate(() => document.activeElement?.tagName.toLowerCase())).toBe(
+    'xgs-save-button',
+  );
+  await reopen();
+  await page.mouse.click(5, 5);
+  await expectClosedQuietly();
+  await reopen();
+  await clip.dialog.getByRole('button', { name: await t('clip.close') }).click();
+  await expectClosedQuietly();
   await expect(button).toHaveAttribute('data-kind', 'idle');
+  await page.close();
+});
+
+test('截取弹窗：加载失败后重试，按键仍不传给页面；输入时间后直接点播放', async () => {
+  const page = await openTweet('?video');
+  const clip = await clipDialogOf(page);
+  const retry = clip.dialog.getByRole('button', { name: await t('clip.retry') });
+  previewDown = true;
+  try {
+    await page.locator('xgs-save-button button.save').click();
+    await expect(retry).toBeVisible();
+  } finally {
+    previewDown = false;
+  }
+  await page.evaluate(() => delete document.body.dataset.seen);
+  await retry.click();
+  await expect(clip.save).toBeEnabled();
+  await page.keyboard.press('j');
+  await expect(page.locator('body')).not.toHaveAttribute('data-seen', /./);
+  // 不按回车：输入框失去焦点时生效，这次点击是播放而不是暂停
+  await clip.start.fill('0:03');
+  await clip.dialog.getByRole('button', { name: await t('clip.play') }).click();
+  await expect(clip.start).toHaveValue('0:03.0');
+  await expect.poll(async () => (await clip.preview()).time).toBeGreaterThan(3.3);
+  expect((await clip.preview()).paused).toBe(false);
+  await page.close();
+});
+
+test('弹窗开着时推文被 X 摘掉：仍能保存，进度和结果显示在提示条', async () => {
+  const page = await openTweet('?video');
+  await page.locator('xgs-save-button button.save').click();
+  const clip = await clipDialogOf(page);
+  await expect(clip.save).toBeEnabled();
+  await page.evaluate(() => document.querySelector('article')?.remove());
+  await expect(clip.dialog).toBeVisible();
+  await (await clip.length(3)).click();
+  await clip.save.click();
+  const saved = escapeRe(await t('button.saved', ['']));
+  await expect(page.locator('xgs-toast .toast')).toHaveText(new RegExp(`^${saved}.+ · 480×270`), {
+    timeout: 45_000,
+  });
+  await page.close();
+});
+
+test('推文有两个普通视频：在弹窗里切换，文件名按顺序加 _2', async () => {
+  const page = await openTweet('?video=two');
+  const button = page.locator('xgs-save-button button.save');
+  await button.click();
+  const clip = await clipDialogOf(page);
+  const second = clip.dialog.getByRole('button', {
+    name: new RegExp(`^${await t('clip.nth', ['2'])} 0:12$`),
+  });
+  await expect(clip.save).toBeEnabled();
+  await second.click();
+  await expect(second).toHaveAttribute('aria-pressed', 'true');
+  await expect(clip.save).toBeEnabled();
+  await (await clip.length(3)).click();
+  await clip.save.click();
+  await expect(button).toHaveAttribute('data-kind', 'done', { timeout: 45_000 });
+  const file = await latestDownload();
+  expect(file.relative).toMatch(new RegExp(`^X-GIF/${TWEET_ID}_e2e_user_2( \\(\\d+\\))?\\.gif$`));
+  await page.close();
+});
+
+test('推文同时有 GIF 和普通视频：左键存 GIF，右键菜单里截取视频', async () => {
+  const page = await openTweet('?video=mixed');
+  const button = page.locator('xgs-save-button button.save');
+  await expect(button).toHaveAttribute('aria-label', await t('button.idle'));
+  await button.click();
+  await expect(button).toHaveAttribute('data-kind', 'done', { timeout: 45_000 });
+  expect(await latestDownload()).toMatchObject({ width: 480, height: 480 });
+
+  await button.click({ button: 'right' });
+  await page
+    .locator('xgs-save-button [role="menuitem"]', { hasText: await t('menu.clip') })
+    .click();
+  const clip = await clipDialogOf(page);
+  await expect(clip.save).toBeEnabled();
+  await (await clip.length(3)).click();
+  await clip.save.click();
+  await expect(button).not.toHaveAttribute('data-kind', 'done');
+  await expect(button).toHaveAttribute('data-kind', 'done', { timeout: 45_000 });
+  expect(await latestDownload()).toMatchObject({ width: 480, height: 270 });
+  await page.close();
+});
+
+test('只有 GIF 的推文：右键菜单没有截取视频这一项', async () => {
+  const page = await openTweet();
+  await page.locator('xgs-save-button button.save').click({ button: 'right' });
+  const items = page.locator('xgs-save-button [role="menuitem"]');
+  await expect(items.filter({ hasText: await t('menu.manage') })).toBeVisible();
+  await expect(items.filter({ hasText: await t('menu.clip') })).toHaveCount(0);
   await page.close();
 });
 

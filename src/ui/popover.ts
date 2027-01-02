@@ -1,4 +1,4 @@
-// 按钮旁的浮层外壳：右键预设菜单（presetMenu.ts）与视频截取面板（clipPanel.ts）共用，保证两者外观一致。
+// 按钮旁的浮层外壳，右键预设菜单（presetMenu.ts）用。主题判断也给截取弹窗（clipDialog.ts）用。
 // 用原生 Popover（popover="auto"）放在按钮自己的 Shadow DOM 里：进入顶层，不被推文卡片的
 // overflow 裁掉，也不用和 X 抢 z-index；点外面、按 Esc 关闭由浏览器负责。
 // 视觉模仿 X 的下拉菜单，打开时按页面背景色适配浅色 / 暗蓝 / 纯黑主题。
@@ -53,11 +53,19 @@ const parseRgb = (color: string): [number, number, number] | null => {
   return [Number(m[1]), Number(m[2]), Number(m[3])];
 };
 
-/** 按 X 的页面背景选主题：白（默认）、暗蓝 rgb(21,32,43)、纯黑。颜色取自 X 自己的菜单（2026-11 实测） */
-export const themeFor = (pageBg: string): Theme => {
+export type ThemeKind = 'light' | 'dim' | 'dark';
+
+/** 按 X 的页面背景判断主题：白（默认）、暗蓝 rgb(21,32,43)、纯黑 */
+export const themeKindOf = (pageBg: string): ThemeKind => {
   const rgb = parseRgb(pageBg);
-  const lightness = rgb ? (rgb[0] * 299 + rgb[1] * 587 + rgb[2] * 114) / 1000 : 255;
-  if (!rgb || lightness > 128) {
+  if (!rgb || (rgb[0] * 299 + rgb[1] * 587 + rgb[2] * 114) / 1000 > 128) return 'light';
+  return rgb[0] + rgb[1] + rgb[2] < 30 ? 'dark' : 'dim';
+};
+
+/** 菜单在各主题下的颜色，取自 X 自己的菜单（2026-11 实测） */
+export const themeFor = (pageBg: string): Theme => {
+  const kind = themeKindOf(pageBg);
+  if (kind === 'light') {
     return {
       bg: '#ffffff',
       fg: 'rgb(15, 20, 25)',
@@ -68,7 +76,7 @@ export const themeFor = (pageBg: string): Theme => {
       shadow: 'rgba(101, 119, 134, 0.2) 0 0 15px, rgba(101, 119, 134, 0.15) 0 0 3px 1px',
     };
   }
-  const black = rgb[0] + rgb[1] + rgb[2] < 30;
+  const black = kind === 'dark';
   return {
     bg: black ? '#000000' : 'rgb(21, 32, 43)',
     fg: black ? 'rgb(231, 233, 234)' : 'rgb(247, 249, 249)',
@@ -114,15 +122,8 @@ export const MENU_STYLE = `
   }
   .size:hover, .size:focus-visible { background: var(--m-hover); outline: none; }
   .size:focus-visible { box-shadow: 0 0 0 2px rgb(29, 155, 240); }
-  .size[aria-pressed="true"] {
-    border-color: rgb(29, 155, 240); background: rgba(29, 155, 240, 0.1); color: rgb(29, 155, 240);
-  }
-  .step { flex: none; padding-inline: 12px; }
-  .clip-start { display: flex; align-items: center; gap: 8px; padding: 6px 16px 8px; }
-  .clip-text { flex: 1; min-width: 0; }
-  .clip-text .detail { display: block; }
   .sep { height: 1px; margin: 4px 0; background: var(--m-line); }
-  .manage { grid-template-columns: 1fr; padding-block: 12px; font: 400 15px/20px var(--m-font); }
+  .command { flex: none; grid-template-columns: 1fr; padding-block: 12px; font: 400 15px/20px var(--m-font); }
   @media (prefers-reduced-motion: reduce) { .menu { transition: none; } }
 `;
 
@@ -139,8 +140,8 @@ export const el = <K extends keyof HTMLElementTagNameMap>(
 
 export type Popover = {
   root: HTMLDivElement;
-  /** 填入内容并显示在 anchor 旁；onClose 在关闭或按钮被移除时调用一次 */
-  show: (anchor: HTMLElement, body: HTMLElement, onClose?: () => void) => void;
+  /** 填入内容并显示在 anchor 旁 */
+  show: (anchor: HTMLElement, body: HTMLElement) => void;
   close: () => void;
   isOpen: () => boolean;
   /**
@@ -151,20 +152,15 @@ export type Popover = {
 };
 
 /** 在按钮的 shadow 容器里建一个浮层（只建一次，每次打开时重填内容） */
-export const createPopover = (
-  container: HTMLElement,
-  role: 'menu' | 'dialog',
-  label: string,
-): Popover => {
+export const createPopover = (container: HTMLElement, label: string): Popover => {
   const root = el('div', 'menu');
   root.popover = 'auto';
-  root.setAttribute('role', role);
+  root.setAttribute('role', 'menu');
   root.setAttribute('aria-label', label);
   root.tabIndex = -1;
   container.append(root);
 
   let anchorEl: HTMLElement | null = null;
-  let closed: (() => void) | undefined;
   const isOpen = () => root.matches(':popover-open');
   const close = () => {
     if (isOpen()) root.hidePopover();
@@ -173,9 +169,6 @@ export const createPopover = (
   const cleanUp = () => {
     window.removeEventListener('scroll', onViewportChange, true);
     window.removeEventListener('resize', onViewportChange);
-    const run = closed;
-    closed = undefined;
-    run?.();
   };
 
   // 浮层在推文卡片里：点击、右键不能冒泡到 X，否则会跳转到推文详情页或弹出浏览器菜单
@@ -193,9 +186,8 @@ export const createPopover = (
     if (!shadow.activeElement || root.contains(shadow.activeElement)) anchorEl?.focus();
   });
 
-  const show: Popover['show'] = (anchor, body, onClose) => {
+  const show: Popover['show'] = (anchor, body) => {
     anchorEl = anchor;
-    closed = onClose;
     const { bg, fg, muted, hover, line, outline, shadow } = themeFor(
       getComputedStyle(document.body).backgroundColor,
     );

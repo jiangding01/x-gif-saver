@@ -36,7 +36,7 @@ X 会把上传的 GIF 转成 MP4 视频，网页上没有「保存为 GIF」。X
 • 临时换预设：右键按钮弹出预设菜单，也可以直接选体积上限（0.5 / 1 / 2MB），只对这一次生效，不改默认设置
 • 文件名与文件夹：支持推文 ID、作者、日期变量和按作者分文件夹，输入时实时预览
 • 兜底入口：按钮不见了时，在 GIF 上右键用浏览器菜单「保存为 GIF」
-• 视频截取：普通视频也能截一段转成 GIF，选好起点和时长（3 / 5 / 10 秒）即可；直播回放和部分早年的视频不支持
+• 视频截取：普通视频也能截 1–30 秒转成 GIF，在时间轴上拖动或直接输入时间，保存前循环预览；直播回放和部分早年的视频不支持
 • 进度、取消、失败重试、防重复点击
 
 【隐私】
@@ -62,7 +62,7 @@ FEATURES
 • Use another preset once: right-click the button to pick a preset or a size limit (0.5 / 1 / 2MB) for this download only, without changing your default
 • File names and folders: tweet ID, author and date variables, per-author folders, live preview while you type
 • Fallback: if the button is missing, right-click the GIF and choose "Save as GIF" from the browser menu
-• Clip videos: turn part of a regular video into a GIF. Pick a start and a length (3 / 5 / 10 seconds). Live replays and some early videos aren't supported
+• Clip videos: turn part of a regular video into a GIF. Drag on the timeline or type the exact times, preview the loop, then save 1 to 30 seconds. Live replays and some early videos aren't supported
 • Progress, cancel, retry on failure, double-click protection
 
 PRIVACY
@@ -93,7 +93,7 @@ Not affiliated with or endorsed by X Corp.
 ### 单一用途（Single purpose）
 
 ```text
-Save GIFs and short video clips from X (Twitter) as .gif files. X serves GIFs as MP4 videos; the extension adds a save button to tweets, converts the MP4, or a clip of up to 10 seconds from a regular video, to a GIF locally in the browser, and downloads it.
+Save GIFs and short video clips from X (Twitter) as .gif files. X serves GIFs as MP4 videos; the extension adds a save button to tweets, converts the MP4, or a clip of up to 30 seconds from a regular video, to a GIF locally in the browser, and downloads it.
 ```
 
 ### 权限理由（Permission justification）
@@ -125,7 +125,7 @@ Stores the user's settings (conversion presets, save folder, file name template)
 主机权限（Host permission）
 
 ```text
-x.com and twitter.com: the content scripts find tweets that contain a GIF or a video, add the save button, and read the tweet ID and author handle for the file name and the address of the video being clipped. video.twimg.com: downloads the MP4 file X serves for the GIF, or the segments of the video the user chose, so they can be converted to a GIF locally. No other sites are accessed.
+x.com and twitter.com: the content scripts find tweets that contain a GIF or a video, add the save button, and read the tweet ID and author handle for the file name and the address of the video being clipped. video.twimg.com: downloads the MP4 file X serves for the GIF, or the segments of the video the user chose, so they can be converted to a GIF locally, and plays the video in the clip dialog so the user can preview the selection. No other sites are accessed.
 ```
 
 ### 远程代码（Remote code）
@@ -186,16 +186,16 @@ The extension needs no account, API key or server. Conversion is fully local.
 
 ## 4. 素材
 
-| 素材     | 规格                        | 状态                                                                                                                                                                       |
-| -------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 商店图标 | 128×128 PNG                 | 已有 `public/icons/icon128.png`                                                                                                                                            |
-| 截图     | 1280×800 或 640×400，1–5 张 | 已有 `docs/store/screenshots/{1..4}-*-{en,zh}.png`，按序号顺序上传：「以当地语言显示的屏幕截图」中英文列表各传对应语言的 4 张；「全球通用的屏幕截图」是必填项，传英文 4 张 |
-| 小宣传图 | 440×280                     | 全语言共用，不能按语言分别上传，用 `docs/store/promo/small-tile-en.png`；中文版 `small-tile-zh.png` 留作备用                                                               |
-| 大宣传图 | 1400×560                    | 可选                                                                                                                                                                       |
+| 素材     | 规格                        | 状态                                                                                                                                                                                                          |
+| -------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 商店图标 | 128×128 PNG                 | 已有 `public/icons/icon128.png`                                                                                                                                                                               |
+| 截图     | 1280×800 或 640×400，1–5 张 | 已有 `docs/store/screenshots/{1..5}-*-{en,zh}.png`（第 5 张为 v0.2.9 新增的视频截取），按序号顺序上传：「以当地语言显示的屏幕截图」中英文列表各传对应语言的 5 张；「全球通用的屏幕截图」是必填项，传英文 5 张 |
+| 小宣传图 | 440×280                     | 全语言共用，不能按语言分别上传，用 `docs/store/promo/small-tile-en.png`；中文版 `small-tile-zh.png` 留作备用                                                                                                  |
+| 大宣传图 | 1400×560                    | 可选                                                                                                                                                                                                          |
 
 小宣传图和截图都用 HTML 排版后导出，运行 `node scripts/render-promo.mjs` 一次导出全部 PNG（不带透明通道，符合商店要求），首次运行前先 `pnpm exec playwright install chromium`：
 
 - 小宣传图：`docs/store/promo/small-tile.html`（`?lang=en` / `?lang=zh` 切换语言）
-- 截图：`docs/store/screenshots/screenshot.html` 负责左侧标题和说明（文案写在文件里），右侧放 `src/<图名>-<lang>.jpg` 界面截图；图名为 `save`、`menu`、`presets`、`custom`。界面改版后重拍对应截图、裁掉无关内容，替换 `src/` 里的文件再导出
+- 截图：`docs/store/screenshots/screenshot.html` 负责左侧标题和说明（文案写在文件里），右侧放 `src/<图名>-<lang>.jpg` 界面截图；图名为 `save`、`menu`、`presets`、`custom`、`clip`。界面改版后重拍对应截图、裁掉无关内容，替换 `src/` 里的文件再导出
 
 截图里出现的推文和账号是作者自己的（`@jiangding01`）；换用别人的推文时，头像、用户名和下载文件名里的账号要打码。

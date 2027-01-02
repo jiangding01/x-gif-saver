@@ -27,8 +27,9 @@ import {
   tweetTarget,
   tweetVideoTarget,
   type VideoTarget,
+  videoTargetOf,
 } from '../adapters/x';
-import { askPlaylist } from '../adapters/xVideo';
+import { askMedia, isOldVideo, type VideoMedia } from '../adapters/xVideo';
 import { type ClipRange, fitClip, WHOLE_VIDEO_MS } from '../core/clip';
 import type { JobError } from '../core/errors';
 import {
@@ -42,14 +43,13 @@ import { describePreset, fromMB, presetName, QUICK_TARGET_MB } from '../core/pre
 import { resolvePreset, settingsItem } from '../core/settings';
 import { type GifSource, isVideoSource, type JobSource } from '../core/types';
 import {
-  type ClickHandler,
   type ContextMenuHandler,
   mountSaveButton,
   renderButton,
   requestMenuAt,
   type SaveButton,
 } from '../ui/button';
-import type { ClipPanel } from '../ui/clipPanel';
+import { createClipDialog } from '../ui/clipDialog';
 import { createButtonRegistry } from '../ui/registry';
 import {
   applyMessage,
@@ -108,17 +108,23 @@ export default defineContentScript({
     /** 右键菜单兜底：最近一次右键的位置，以及没有按钮可显示状态时用 toast 提示的那个任务 */
     let lastContext: { el: Element; at: number } | null = null;
     let toastKey: string | null = null;
+    /** 没有按钮的任务改由提示条显示进度；有按钮时不动别的任务正在用的提示条 */
+    const claimToast = (key: string) => {
+      if (!buttons.hasLive(key)) toastKey = key;
+      else if (toastKey === key) toastKey = null;
+    };
     const toast = createToast();
+    const clipDialog = createClipDialog(isOldVideo);
 
-    /** 扫描时问到的播放列表地址：扫描随 DOM 变动反复执行，同一个视频（src、poster 没变）不重复问 */
-    const playlists = new WeakMap<HTMLVideoElement, { key: string; url: string }>();
-    const playlistOf = (video: HTMLVideoElement): string | null => {
+    /** 扫描时问到的视频地址：扫描随 DOM 变动反复执行，同一个视频（src、poster 没变）不重复问 */
+    const known = new WeakMap<HTMLVideoElement, { key: string; media: VideoMedia }>();
+    const mediaOf = (video: HTMLVideoElement): VideoMedia | null => {
       const key = `${video.getAttribute('src')} ${video.getAttribute('poster')}`;
-      const known = playlists.get(video);
-      if (known?.key === key) return known.url;
-      const url = askPlaylist(video);
-      if (url) playlists.set(video, { key, url });
-      return url;
+      const before = known.get(video);
+      if (before?.key === key) return before.media;
+      const media = askMedia(video);
+      if (media) known.set(video, { key, media });
+      return media;
     };
 
     /** 各视频最近一次开始播放的时刻：推文有多个视频时判断用户在看哪个 */
@@ -132,13 +138,13 @@ export default defineContentScript({
     const findTargets = (): Target[] => {
       const targets: Target[] = [];
       for (const article of document.querySelectorAll(TWEET_SELECTOR)) {
-        // 同时有 GIF 和普通视频的推文只存 GIF
-        const target = tweetTarget(article) ?? tweetVideoTarget(article, playlistOf);
+        // 同时有 GIF 和普通视频的推文：点按钮存 GIF，视频从右键菜单截取
+        const target = tweetTarget(article) ?? tweetVideoTarget(article, mediaOf);
         if (target) targets.push(target);
       }
       const modal =
         modalTarget(document, location.pathname) ??
-        modalVideoTarget(document, location.pathname, playlistOf);
+        modalVideoTarget(document, location.pathname, mediaOf);
       if (modal) targets.push(modal);
       return targets;
     };
@@ -253,42 +259,65 @@ export default defineContentScript({
     };
 
     /**
-     * 普通视频（F-11）：很短的整段转，其余在按钮旁打开面板选起点和时长。
-     * 上次失败时（failed）面板停在上次选的片段，可以原样重试，也可以换一段；
-     * 推文有多个视频、用户已改看另一个时，片段对不上，按新视频的当前画面来
+     * 普通视频（F-11）：只有一个且很短的整段转，其余打开弹窗选片段。
+     * 上次失败时（failed）停在上次那个视频的那一段，可以原样重试，也可以改
      */
-    const clipVideo = (
-      target: VideoTarget,
-      button: HTMLButtonElement,
-      clip: ClipPanel,
-      failed?: JobSource,
-    ) => {
-      const video = activeVideo(target.videos, (el) => playedAt.get(el));
-      if (!video) return;
+    const clipVideo = (target: VideoTarget, failed?: JobSource) => {
+      // 弹窗开着期间推文可能被 X 摘掉：要用的都先取出来
       const { author, tweetId } = target;
-      const { el, mediaId, playlistUrl } = video;
-      const run = (range: ClipRange) => {
+      const videos = target.videos.map(({ el, mediaId, playlistUrl, preview }) => ({
+        mediaId,
+        playlistUrl,
+        preview,
+        poster: el.poster,
+        currentMs: el.currentTime * 1000,
+        durationMs: el.duration > 0 ? el.duration * 1000 : null,
+      }));
+      const run = (index: number, range: ClipRange) => {
         if (ctx.isInvalid) return;
+        const video = videos[index];
         const kind = viewOf(tasks.get(tweetId)?.task ?? null).kind;
-        if (kind === 'queued' || kind === 'progress') return;
+        if (!video || kind === 'queued' || kind === 'progress') return;
+        const { mediaId, playlistUrl } = video;
         lastClickAt.set(tweetId, Date.now());
-        void start(tweetId, [{ playlistUrl, mediaId, author, tweetId, ...range }]);
+        // 弹窗开着期间推文可能被 X 摘掉：没有按钮可显示进度，改用提示条
+        claimToast(tweetId);
+        // 多个视频时文件名按视频在推文里的顺序加 _1、_2
+        void start(tweetId, [{ playlistUrl, mediaId, author, tweetId, ...range }], undefined, {
+          total: videos.length,
+          indexes: [index + 1],
+        });
       };
-      const durationMs = el.duration * 1000;
-      if (durationMs <= WHOLE_VIDEO_MS) run(fitClip(0, WHOLE_VIDEO_MS, durationMs));
-      else {
-        const retry = failed && isVideoSource(failed) && failed.mediaId === mediaId;
-        clip.open(button, el, run, retry ? failed : undefined);
+      const only = videos.length === 1 ? videos[0]?.durationMs : null;
+      if (only && only <= WHOLE_VIDEO_MS) {
+        run(0, fitClip(0, WHOLE_VIDEO_MS, only));
+        return;
       }
+      const retry = failed && isVideoSource(failed) ? failed : undefined;
+      const retryIndex = videos.findIndex((v) => v.mediaId === retry?.mediaId);
+      const watching = activeVideo(target.videos, (el) => playedAt.get(el));
+      const active = retryIndex >= 0 ? retryIndex : watching ? target.videos.indexOf(watching) : 0;
+      const playing = target.videos.map((v) => v.el).filter((el) => !el.paused && !el.ended);
+      for (const el of playing) el.pause();
+      clipDialog.open({
+        videos,
+        active,
+        ...(retry && retryIndex >= 0 ? { initial: retry } : {}),
+        onSave: run,
+        onClose: () => {
+          // 视频已被 X 摘掉时不恢复：脱离文档的视频仍会出声
+          for (const el of playing) if (el.isConnected) void el.play().catch(() => {});
+        },
+      });
     };
 
-    const onClick = (container: Element, button: HTMLButtonElement, clip: ClipPanel) => {
+    const onClick = (container: Element) => {
       // 插件已重新加载或更新、页面没刷新：本脚本已与插件断开（chrome.i18n 等都没了）。
       // 读 ctx.isInvalid 会让 WXT 触发下面 onInvalidated 的清理，旧按钮随之移除
       if (ctx.isInvalid) return;
       // 点击时重新识别一次，拿到最新的 GIF 列表（懒加载可能刚补上 src）
       // 视频地址也重新问，不用扫描时的缓存
-      const target = targetOf(container, document, location.pathname, askPlaylist);
+      const target = targetOf(container, document, location.pathname, askMedia);
       if (!target) return;
       const tweetId = tweetIdOf(target);
       const now = Date.now();
@@ -299,7 +328,7 @@ export default defineContentScript({
       switch (viewOf(entry?.task ?? null).kind) {
         case 'idle':
         case 'done':
-          if (isVideoTarget(target)) clipVideo(target, button, clip);
+          if (isVideoTarget(target)) clipVideo(target);
           else void start(tweetId, target.sources);
           return;
         case 'queued':
@@ -311,7 +340,7 @@ export default defineContentScript({
           if (!entry) return;
           // 重试只重跑失败项，沿用上次的预设或体积上限，以及序号（文件名的 _N 不变）
           const failed = failedSources(entry.task);
-          if (isVideoTarget(target)) clipVideo(target, button, clip, failed[0]);
+          if (isVideoTarget(target)) clipVideo(target, failed[0]);
           else void start(tweetId, failed, entry.task.picked, numberingFor(entry.task, failed));
           return;
         }
@@ -328,7 +357,7 @@ export default defineContentScript({
         // 已失效时不拦截，浏览器原生菜单照常出现
         if (ctx.isInvalid) return false;
         const target = targetOf(container, document, location.pathname);
-        // 普通视频固定参数、没有预设可选：targetOf 不传 playlistOf 时不识别视频
+        // 普通视频固定参数、没有预设可选：targetOf 不传 mediaOf 时不识别视频
         if (!target) return false;
         const tweetId = tweetIdOf(target);
         const kind = viewOf(tasks.get(tweetId)?.task ?? null).kind;
@@ -345,13 +374,26 @@ export default defineContentScript({
               const state = viewOf(entry?.task ?? null).kind;
               if (state === 'queued' || state === 'progress') return;
               lastClickAt.set(tweetId, Date.now());
-              if (state === 'error' && entry) {
-                // 重试只重跑失败项，序号沿用上次的
-                const failed = failedSources(entry.task);
+              // 重试只重跑失败项，序号沿用上次的。上次失败的是视频片段时，选预设是要存 GIF，不是重试
+              const failed =
+                state === 'error' && entry
+                  ? failedSources(entry.task).filter((s) => !isVideoSource(s))
+                  : [];
+              if (entry && failed.length > 0) {
                 void start(tweetId, failed, picked, numberingFor(entry.task, failed));
               } else {
                 void start(tweetId, now.sources, picked);
               }
+            };
+            /** 推文里同时有普通视频时，菜单多一项截取入口 */
+            const videosNow = () => videoTargetOf(container, document, location.pathname, askMedia);
+            const clip = () => {
+              if (ctx.isInvalid) return;
+              const now = videosNow();
+              if (!now) return;
+              // 上次截取失败时停在那一段，与纯视频推文的左键重试一致
+              const entry = tasks.get(tweetId);
+              clipVideo(now, entry && failedSources(entry.task).find(isVideoSource));
             };
             menu.open(
               button,
@@ -375,6 +417,7 @@ export default defineContentScript({
                 },
                 onPickSize: (targetBytes) => run({ targetBytes }),
                 onManage: () => void send({ target: 'background', type: 'options:open' }),
+                ...(videosNow() ? { onClip: clip } : {}),
               },
               viaKeyboard,
             );
@@ -413,7 +456,7 @@ export default defineContentScript({
         return;
       }
       lastClickAt.set(key, Date.now());
-      toastKey = buttons.hasLive(key) ? null : key;
+      claimToast(key);
       void start(key, sources, undefined, numbering);
     };
 
@@ -472,7 +515,7 @@ export default defineContentScript({
       const ui = mountSaveButton(
         ctx,
         actionBar,
-        ((button, clip) => onClick(container, button, clip)) satisfies ClickHandler,
+        () => onClick(container),
         onContextMenu(container),
         currentView(tweetId, isVideo),
       )
@@ -568,6 +611,7 @@ export default defineContentScript({
       window.removeEventListener('contextmenu', onAnyContextMenu, true);
       document.removeEventListener('play', onPlay, true);
       toast.remove();
+      clipDialog.remove();
       for (const tweetId of [...tasks.keys()]) clearTask(tweetId);
       // 与插件断开后 chrome.runtime 可能已不存在，放最后，出错也不影响上面的清理
       browser.runtime?.onMessage.removeListener(onJobMessage);

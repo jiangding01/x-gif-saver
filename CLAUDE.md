@@ -1,6 +1,6 @@
 # X GIF Saver 项目约定
 
-Chrome MV3 插件：把 X 上的 GIF（实为 MP4）在本地转成 .gif 下载，普通视频可截取 10 秒以内的片段。先读 `docs/TECH-DESIGN.md` 和 `docs/ROADMAP.md`。
+Chrome MV3 插件：把 X 上的 GIF（实为 MP4）在本地转成 .gif 下载，普通视频可截取 30 秒以内的片段。先读 `docs/TECH-DESIGN.md` 和 `docs/ROADMAP.md`。
 
 ## 命令
 
@@ -47,9 +47,10 @@ Chrome MV3 插件：把 X 上的 GIF（实为 MP4）在本地转成 .gif 下载�
 - WXT 的静态文件目录是项目根的 `public/`（不是 `src/public`），插件图标在 `public/icons`
 - 旧 `.wxt/` 不会自愈：pull 后代码用到新的路径别名（如 v0.2.1 引入的 `#i18n`），而本地 `.wxt/tsconfig.json` 是旧版本生成的，`wxt prepare`（含 postinstall）和 `wxt build` 都会先按旧映射读入口配置，报 `Cannot find module '#i18n'` 并且每次都失败；`rm -rf .wxt` 后重新构建即可，与 import 写法无关，不要为此改代码
 - x.com 未启用 Trusted Types，content script 可用 `innerHTML` 写静态 SVG
-- 普通视频（F-11）的 `<video>` 是 `blob:`，真实地址只能由 MAIN world 脚本（`x-video.content.ts`）读页面 React 数据拿到；不要改用资源加载记录（旧版会清空，且对不上是哪个视频）。DOM 上挂的 React 数据可能是旧的一份，一律经 `adapters/xVideo.ts` 的 `currentPath` 取当前那份，否则会截到上一个视频
+- 普通视频（F-11）的 `<video>` 是 `blob:`，真实地址只能由 MAIN world 脚本（`x-video.content.ts`）读页面 React 数据拿到；不要改用资源加载记录（旧版会清空，且对不上是哪个视频）。DOM 上挂的 React 数据可能是旧的一份，一律经 `adapters/xVideo.ts` 的 `currentPath` 取当前那份，否则会截到上一个视频。预览用的 MP4 地址：旧版在 `variants[].src`，新版在与 `content` 并列的 `progressiveSrc`（不在 `content` 里）
+- 截取弹窗（`ui/clipDialog.ts`）挂在 `<body>` 下并截住所有点击、按键和滚轮，否则 X 会打开推文详情页或触发快捷键。Chromium 在元素被隐藏的当下就清掉焦点，隐藏或禁用可能持有焦点的按钮后要把焦点收回弹窗（`keepFocus`）；它只在加载状态变化时调用，不要放进 `render()`，会在输入框失焦时抢走焦点
 - 视频片段按分段自己的时间戳定位，不按播放列表的时间（B 帧会让首帧偏移）；早年的视频是 TS 分段，报 `oldVideo`
-- 新版 X 的 DOM（2027-01-01 未登录实测，TECH-DESIGN 风险 R2、R6）：推文是没有 `data-testid` 的 `article`，时间线外层 `[role="article"][data-href]` 带推文地址，详情页没有；操作栏是含 `[data-engagement-action="reply"]` 的 `[role="group"]`；引用卡片内还嵌一层 `article`；GIF 播放器是 `<video>` 加同级覆盖层 `[data-slot="xds-context-menu-trigger"]`，覆盖层里有封面图和「来源」推文链接。登录后与大图页未验证
+- 新版 X 的 DOM（2027-01-01 未登录实测，TECH-DESIGN 风险 R2、R6）：推文是没有 `data-testid` 的 `article`，时间线外层 `[role="article"][data-href]` 带推文地址，详情页没有；操作栏是含 `[data-engagement-action="reply"]` 的 `[role="group"]`；引用卡片内还嵌一层 `article`；GIF 播放器是 `<video>` 加同级覆盖层 `[data-slot="xds-context-menu-trigger"]`，覆盖层里有封面图和「来源」推文链接。大图页未验证；登录用户也会拿到新版（issue 34）
 - 旧版 X 的 DOM（2026-11-11 实测，详见 TECH-DESIGN 风险 R2 与决策记录）：引用卡片是 article 内 `div[role="link"]`；操作栏是含 `[data-testid="reply"]` 的 `[role="group"]`；大图弹窗 `[role="dialog"][aria-modal="true"]` 的 GIF 不在任何 article 里，且弹窗最外层还有一个包住一切的 group，找操作栏时要排除含 article 的 group；外层推文「复用」别人的 GIF 时它在引用卡片外，算外层自己的
 - 浏览器右键菜单兜底（M2-5）：content script 在 window 捕获阶段记右键位置，并对 GIF 播放器（旧版 `[data-testid="videoComponent"]`、新版覆盖层里的 GIF）上的右键 `stopImmediatePropagation`，否则 X 可能拦截、浏览器菜单不出现；不要扩大到其他元素
 - 右键「存 GIF」按钮也在 window 捕获阶段处理（`ui/button.ts` 的 `requestMenuAt`），不要改回在按钮上监听 `contextmenu`：「解除右键限制」类扩展在 document 捕获阶段截断事件，按钮收不到

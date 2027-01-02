@@ -10,22 +10,22 @@ X turns uploaded GIFs into MP4 videos, so there is no "Save as GIF" on the web. 
 
 ![Demo: click the Save GIF button and the GIF lands in the X-GIF folder of your downloads](docs/media/demo.gif)
 
-> Status: **v0.2.8**, available on the [Chrome Web Store](https://chromewebstore.google.com/detail/bpjdkoddggihnknnfobajbdfanknbcna). The UI is available in English and Simplified Chinese and follows your browser language. GIFs are saved to `X-GIF/<tweetId>_<author>.gif` in your downloads folder by default. The options page lets you manage conversion presets (size, frame rate, colors, dithering, size limit) and change the folder and file name. Right-click the button to use a different preset once; the browser's context menu works as a fallback. Regular videos can be clipped to a GIF of up to 10 seconds. See the [roadmap](docs/ROADMAP.md) (Chinese) for what's next.
+> Status: **v0.2.9**, available on the [Chrome Web Store](https://chromewebstore.google.com/detail/bpjdkoddggihnknnfobajbdfanknbcna). The UI is available in English and Simplified Chinese and follows your browser language. GIFs are saved to `X-GIF/<tweetId>_<author>.gif` in your downloads folder by default. The options page lets you manage conversion presets (size, frame rate, colors, dithering, size limit) and change the folder and file name. Right-click the button to use a different preset once; the browser's context menu works as a fallback. Regular videos can be clipped to a GIF of up to 30 seconds, with a preview before you save. See the [roadmap](docs/ROADMAP.md) (Chinese) for what's next.
 
 ## Features
 
-| Feature                                                                                                                                                                          | Status  |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
-| Button in the action bar on the timeline, tweet pages and the media viewer, shown only when the tweet itself has a GIF; GIFs inside quoted tweets are never picked up by mistake | ✅ Done |
-| Local conversion: frame-accurate WebCodecs decoding, global palette + ordered dithering + inter-frame diffing, frame timing matches the source                                   | ✅ Done |
-| Progress, cancel, retry on failure, double-click protection                                                                                                                      | ✅ Done |
-| Right-click the button for a preset menu: use another preset, or pick a size limit (0.5 / 1 / 2MB), for this download only                                                       | ✅ Done |
-| Presets: Original / Balanced / Sticker, plus custom size, frame rate, colors and size limit (options page)                                                                       | ✅ Done |
-| Size limit: if the GIF is too large, it is re-encoded with fewer colors, a lower frame rate and a smaller size; you are told if the limit still can't be met                     | ✅ Done |
-| File name template and folder: tweet ID, author and date variables, per-author folders, live preview while typing                                                                | ✅ Done |
-| "Save as GIF" in the browser's context menu (fallback when the action bar button is missing)                                                                                     | ✅ Done |
-| Clip regular videos: click the button, pick a start and a length (3 / 5 / 10 seconds); fixed at 480px and 10fps. Live replays and some early videos aren't supported             | ✅ Done |
-| English and Simplified Chinese UI, following the browser language                                                                                                                | ✅ Done |
+| Feature                                                                                                                                                                                  | Status  |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| Button in the action bar on the timeline, tweet pages and the media viewer, shown only when the tweet itself has a GIF; GIFs inside quoted tweets are never picked up by mistake         | ✅ Done |
+| Local conversion: frame-accurate WebCodecs decoding, global palette + ordered dithering + inter-frame diffing, frame timing matches the source                                           | ✅ Done |
+| Progress, cancel, retry on failure, double-click protection                                                                                                                              | ✅ Done |
+| Right-click the button for a preset menu: use another preset, or pick a size limit (0.5 / 1 / 2MB), for this download only                                                               | ✅ Done |
+| Presets: Original / Balanced / Sticker, plus custom size, frame rate, colors and size limit (options page)                                                                               | ✅ Done |
+| Size limit: if the GIF is too large, it is re-encoded with fewer colors, a lower frame rate and a smaller size; you are told if the limit still can't be met                             | ✅ Done |
+| File name template and folder: tweet ID, author and date variables, per-author folders, live preview while typing                                                                        | ✅ Done |
+| "Save as GIF" in the browser's context menu (fallback when the action bar button is missing)                                                                                             | ✅ Done |
+| Clip regular videos: drag on a timeline or type the start and end, preview the loop, save 1 to 30 seconds; fixed at 480px and 10fps. Live replays and some early videos aren't supported | ✅ Done |
+| English and Simplified Chinese UI, following the browser language                                                                                                                        | ✅ Done |
 
 Direct messages (XChat) have no tweet action bar, so the button doesn't appear there.
 
@@ -36,6 +36,7 @@ Direct messages (XChat) have no tweet action bar, so the button doesn't appear t
   <img src="docs/store/screenshots/2-menu-en.png" alt="Right-click the button to pick a preset for this download only" width="49%">
   <img src="docs/store/screenshots/3-presets-en.png" alt="Options page: the built-in Original, Balanced and Sticker presets" width="49%">
   <img src="docs/store/screenshots/4-custom-en.png" alt="Creating a custom preset: size, frame rate, colors and size limit" width="49%">
+  <img src="docs/store/screenshots/5-clip-en.png" alt="Clip part of a video: timeline, exact times and a looping preview" width="49%">
 </p>
 
 ## Install
@@ -102,7 +103,7 @@ CI (GitHub Actions) runs `pnpm install --frozen-lockfile`, `pnpm check` and `pnp
 │   ├── adapters/      Site adapters (find GIFs and videos, author, tweet ID)
 │   ├── core/          Types, message protocol, settings, file names
 │   ├── pipeline/      Conversion pipeline (runs in a Worker) and encoders; __fixtures__/ holds synthetic test samples
-│   ├── ui/            Action bar button, right-click preset menu, video clip panel, fallback progress toast (Shadow DOM)
+│   ├── ui/            Action bar button, right-click preset menu, video clip dialog, fallback progress toast (Shadow DOM)
 │   ├── entrypoints/   background / content script / offscreen / options page
 │   ├── locales/       UI text: en.json (default) and zh_CN.json, keep the keys in sync
 │   ├── testing/       Unit-test helpers (#i18n backed by en.json)

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fitClip, formatRange, formatTime } from './clip';
+import { fitClip, formatExact, formatTime, parseTime } from './clip';
 
 describe('fitClip', () => {
   it('范围内原样返回', () => {
@@ -20,7 +20,7 @@ describe('fitClip', () => {
   });
 });
 
-describe('formatTime / formatRange', () => {
+describe('formatTime', () => {
   it('分秒补零，一小时以上带小时', () => {
     // 与 X 播放器一致：13.4 秒显示 0:13，13.6 秒显示 0:14
     expect(formatTime(13_400)).toBe('0:13');
@@ -28,6 +28,27 @@ describe('formatTime / formatRange', () => {
     expect(formatTime(59_600)).toBe('1:00');
     expect(formatTime(725_000)).toBe('12:05');
     expect(formatTime(3_723_000)).toBe('1:02:03');
-    expect(formatRange({ startMs: 12_000, lengthMs: 5000 })).toBe('0:12 – 0:17');
+  });
+});
+
+describe('formatExact / parseTime', () => {
+  it('精确到 0.1 秒，进位正确', () => {
+    expect(formatExact(111_000)).toBe('1:51.0');
+    expect(formatExact(59_960)).toBe('1:00.0');
+    expect(formatExact(3_723_400)).toBe('1:02:03.4');
+  });
+  it('各种写法；显示的格式能原样解析回来', () => {
+    expect(parseTime('1:51.5')).toBe(111_500);
+    expect(parseTime(' 1：51 ')).toBe(111_000);
+    expect(parseTime('111.56')).toBe(111_600);
+    expect(parseTime('1:02:03.4')).toBe(3_723_400);
+    for (const ms of [0, 100, 8200, 59_900, 3_600_000]) {
+      expect(parseTime(formatExact(ms))).toBe(ms);
+    }
+  });
+  it('看不懂的返回 null', () => {
+    for (const bad of ['', 'abc', '1:', ':5', '-3', '1:2:3:4', '1.2.3']) {
+      expect(parseTime(bad)).toBeNull();
+    }
   });
 });

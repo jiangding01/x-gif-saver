@@ -1,7 +1,7 @@
 <!doctype html>
 <!--
   Chrome 应用商店截图（1280×800）排版模板：左边标题与说明，右边放 src/ 下的界面截图。
-  地址参数：?shot=save|menu|presets|custom&lang=en|zh，截图文件为 src/<图名>-<lang>.jpg
+  地址参数：?shot=save|menu|presets|custom|clip&lang=en|zh，截图文件为 src/<图名>-<lang>.jpg
   导出 PNG：node scripts/render-promo.mjs（见 docs/store/LISTING.md「素材」）
 -->
 <html lang="en">
@@ -108,6 +108,10 @@
         custom: {
           en: ['Make it *fit*', 'Set the size, frame rate, colors and a file size limit. Too big? It re-encodes until it fits.'],
           zh: ['体积*自己定*', '自定义尺寸、帧率、颜色数和体积上限；超出时自动降低参数重新转换。'],
+        },
+        clip: {
+          en: ['Turn *any moment* into a GIF', 'Drag on the timeline or type exact times, preview the loop, then save 1 to 30 seconds of a video.'],
+          zh: ['视频也能*截成 GIF*', '拖动时间轴或直接输入时间，循环预览后保存，1 到 30 秒随你选。'],
         },
       };
       const params = new URLSearchParams(location.search);

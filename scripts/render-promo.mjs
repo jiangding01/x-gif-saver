@@ -9,7 +9,7 @@ import { chromium } from '@playwright/test';
 
 const LANGS = ['en', 'zh'];
 // 顺序即商店里的展示顺序
-const SHOTS = ['save', 'menu', 'presets', 'custom'];
+const SHOTS = ['save', 'menu', 'presets', 'custom', 'clip'];
 
 const store = fileURLToPath(new URL('../docs/store/', import.meta.url));
 
